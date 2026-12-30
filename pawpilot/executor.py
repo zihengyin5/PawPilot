@@ -44,16 +44,21 @@ class PyAutoGuiExecutor:
         return action.to_pixels(self.screen_w, self.screen_h)
 
     def _type_text(self, text: str) -> None:
-        if text.isascii():
+        # pyautogui.write assumes a US keyboard layout. Plain letters/digits
+        # are layout-safe, but punctuation is not: on a Japanese/Chinese
+        # layout the ":" in "ms-settings:" (Shift+; on US) can come out as a
+        # different character, so the Run dialog never sees the Settings URI.
+        # Anything beyond [A-Za-z0-9 ._-] — and all non-ASCII text, which
+        # pyautogui cannot type at all — goes through the clipboard instead.
+        if text.isascii() and all(c.isalnum() or c in " ._-" for c in text):
             self.gui.write(text, interval=0.02)
             return
-        # pyautogui cannot type most non-ASCII (e.g. Chinese/Japanese) directly;
-        # paste via clipboard instead, restoring nothing (clipboard is replaced).
+        # Paste via clipboard, restoring nothing (clipboard is replaced).
         try:
             import pyperclip
         except ImportError as e:
             raise RuntimeError(
-                "Typing non-ASCII text needs pyperclip: pip install pyperclip"
+                "Typing this text needs pyperclip: pip install pyperclip"
             ) from e
         pyperclip.copy(text)
         self.gui.hotkey("ctrl", "v")

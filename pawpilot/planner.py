@@ -94,17 +94,28 @@ Is the crosshair on the CENTER of that target?
 Output ONLY the JSON object."""
 
 # Goal keyword -> program name to type into the Windows Run dialog (win+r).
+# Audited 2026-12-31: every value is a command Windows resolves from Run.
+# Settings is the "ms-settings:" URI — NEVER "regedit" (the Registry Editor
+# kept appearing instead of Settings; there is deliberately no registry
+# mapping at all). A generic "browser/浏览器" maps to Edge because msedge
+# ships with Windows; naming chrome/firefox explicitly still wins (longer
+# keyword match). "浏览器" was previously missing entirely, so that quick
+# task fell through to the model hunting for an icon.
 APP_LAUNCH = {
     "notepad": "notepad", "记事本": "notepad",
     "calculator": "calc", "calc": "calc", "计算器": "calc",
     "paint": "mspaint", "画图": "mspaint",
-    "explorer": "explorer", "file explorer": "explorer", "资源管理器": "explorer",
-    "cmd": "cmd", "command prompt": "cmd",
+    "explorer": "explorer", "file explorer": "explorer",
+    "资源管理器": "explorer", "文件管理器": "explorer", "文件管理": "explorer",
+    "cmd": "cmd", "command prompt": "cmd", "命令提示符": "cmd",
     "powershell": "powershell",
     "chrome": "chrome", "edge": "msedge", "firefox": "firefox",
+    "browser": "msedge", "浏览器": "msedge",
     "vscode": "code", "vs code": "code",
     "word": "winword", "excel": "excel", "powerpoint": "powerpnt",
-    "settings": "ms-settings:", "设置": "ms-settings:",
+    "settings": "ms-settings:", "system settings": "ms-settings:",
+    "设置": "ms-settings:", "系统设置": "ms-settings:",
+    "control panel": "control", "控制面板": "control",
     "task manager": "taskmgr", "任务管理器": "taskmgr",
 }
 
@@ -115,7 +126,14 @@ def detect_app(goal: str) -> str | None:
     if not re.search(r"\b(open|launch|start|run)\b|打开|启动|开启", text):
         return None
     for keyword in sorted(APP_LAUNCH, key=len, reverse=True):
-        if keyword in text:
+        if keyword.isascii():
+            # Letter boundaries: "open password manager" must not launch
+            # Word, "open knowledge base" must not launch Edge. (Not \b:
+            # CJK characters are \w, so "打开chrome浏览器" has no \b.)
+            if re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])",
+                         text):
+                return APP_LAUNCH[keyword]
+        elif keyword in text:
             return APP_LAUNCH[keyword]
     return None
 

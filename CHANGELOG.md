@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1 — 2026-12-31
+
+- Fixed "打开设置" opening the Registry Editor instead of Settings.
+  The mapping was already `ms-settings:`, but the `:` was typed with
+  pyautogui.write, which assumes a US keyboard layout — on a
+  Japanese/Chinese layout it can come out as another character, so the
+  Run dialog never received the Settings URI. Text with punctuation
+  (or non-ASCII) is now pasted via the clipboard, exactly as written;
+  plain program names are still typed.
+- Audited every app mapping: added the missing 浏览器/browser
+  (→ msedge, which ships with Windows; explicit chrome/firefox still
+  win), 文件管理器/文件管理， 系统设置， 控制面板/control panel,
+  命令提示符. There is deliberately no regedit mapping. ASCII keywords
+  now need word boundaries ("open password manager" no longer launches
+  Word). New tests/test_app_launch.py covers every mapping, every GUI
+  quick task, and the paste-exactly behaviour.
+
 ## 0.6.0 — 2026-12-31
 
 - Easier to use: six one-click quick-task buttons （记事本写字 / 计算器 /
