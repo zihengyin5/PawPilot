@@ -42,6 +42,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also save step screenshots to DIR (off by default: privacy)")
     p.add_argument("--timeout", type=float, default=300.0,
                    help="seconds to wait for one model reply")
+    p.add_argument("--image-width", type=int, default=1600,
+                   help="screenshot width sent to the model (default 1600; "
+                        "larger = easier icon grounding, slower)")
+    p.add_argument("--no-grid", action="store_true",
+                   help="do not draw the labelled 0-1000 grid on screenshots")
+    p.add_argument("--no-verify", action="store_true",
+                   help="skip the zoom-crop verification pass before clicks "
+                        "(faster, less accurate)")
+    p.add_argument("--repeat-limit", type=int, default=2,
+                   help="max clicks on the same target before PawPilot blocks "
+                        "repeats and forces a strategy switch (default 2)")
     p.add_argument("--check", action="store_true",
                    help="only verify Ollama + model, then exit")
     p.add_argument("--list-models", action="store_true",
@@ -63,6 +74,10 @@ def config_from_args(args) -> Config:
     cfg.stop_file = args.stop_file
     cfg.save_screenshots = args.save_screenshots
     cfg.timeout = args.timeout
+    cfg.max_image_width = args.image_width
+    cfg.grid = not args.no_grid
+    cfg.verify_clicks = not args.no_verify
+    cfg.max_repeat_clicks = args.repeat_limit
     return cfg.validate()
 
 
@@ -103,7 +118,7 @@ def main(argv=None) -> int:
 
     agent = Agent(
         cfg,
-        planner=Planner(client, cfg.model),
+        planner=Planner(client, cfg.model, grid=cfg.grid),
         capture_fn=capture,
         executor_factory=lambda w, h: make_executor(cfg.dry_run, w, h),
     )

@@ -17,7 +17,10 @@ class Config:
     confirm_mode: str = "risky"  # always | risky | never (--yes)
     dry_run: bool = False
     timeout: float = 300.0
-    max_image_width: int = 1280
+    max_image_width: int = 1600  # bigger screenshot = bigger icons for the model
+    grid: bool = True  # labelled 0-1000 grid overlay on screenshots
+    verify_clicks: bool = True  # zoom-crop second-pass check before clicking
+    max_repeat_clicks: int = 2  # clicks on same target before forcing a switch
     countdown: float = 3.0  # seconds to abort (Ctrl+C) before first action
     stop_file: str | None = None  # if this file appears, stop before next action
     save_screenshots: str | None = None  # directory; off by default (privacy)
@@ -31,6 +34,8 @@ class Config:
             raise ValueError("timeout must be > 0")
         if self.max_image_width < 320:
             raise ValueError("max_image_width must be >= 320")
+        if self.max_repeat_clicks < 1:
+            raise ValueError("max_repeat_clicks must be >= 1")
         if not self.model.strip():
             raise ValueError("model must not be empty")
         self.ollama_url = self.ollama_url.rstrip("/")

@@ -19,6 +19,14 @@ RISKY_TYPES = {"click", "double_click", "right_click", "type", "key", "hotkey"}
 POINT_TYPES = {"click", "double_click", "right_click", "move"}
 MAX_TEXT_LEN = 2000
 MAX_WAIT_SECONDS = 30.0
+# Key names models commonly emit -> pyautogui names. "win" is what makes
+# the keyboard-first app launch (win+r) work.
+KEY_ALIASES = {
+    "windows": "win", "super": "win", "meta": "win", "winleft": "win",
+    "cmd": "command", "command": "command",
+    "return": "enter", "escape": "esc", "del": "delete",
+    "control": "ctrl", "option": "alt",
+}
 
 
 class ActionError(ValueError):
@@ -33,6 +41,7 @@ class Action:
     text: str = ""
     amount: int = 0  # scroll ticks (positive = up)
     seconds: float = 1.0  # wait duration
+    target: str = ""  # what a point action aims at, e.g. "notepad icon"
     extra: dict = field(default_factory=dict)
 
     @property
@@ -48,6 +57,8 @@ class Action:
 
     def describe(self) -> str:
         if self.type in POINT_TYPES:
+            if self.target:
+                return f"{self.type} {self.target!r} at ({self.x}, {self.y}) [0-1000 scale]"
             return f"{self.type} at ({self.x}, {self.y}) [0-1000 scale]"
         if self.type == "type":
             shown = self.text if len(self.text) <= 80 else self.text[:77] + "..."
@@ -68,6 +79,8 @@ class Action:
             d["y"] = self.y
         if self.text:
             d["text"] = self.text
+        if self.target:
+            d["target"] = self.target
         if self.type == "scroll":
             d["amount"] = self.amount
         if self.type == "wait":
@@ -93,6 +106,9 @@ def parse_action(raw) -> Action:
         raise ActionError(f"unknown action type {atype!r}; allowed: {sorted(ACTION_TYPES)}")
 
     action = Action(type=atype)
+    target = raw.get("target", "")
+    if isinstance(target, str):
+        action.target = target.strip()[:120]
     if atype in POINT_TYPES:
         if "x" not in raw or "y" not in raw:
             raise ActionError(f"{atype} needs x and y (0..1000)")
@@ -109,7 +125,8 @@ def parse_action(raw) -> Action:
         text = str(raw.get("text", "")).strip().lower()
         if not text:
             raise ActionError(f"{atype} needs text, e.g. 'enter' or 'ctrl+c'")
-        parts = [p.strip() for p in text.replace("+", " ").split() if p.strip()]
+        parts = [KEY_ALIASES.get(p.strip(), p.strip())
+                 for p in text.replace("+", " ").split() if p.strip()]
         if atype == "key" and len(parts) != 1:
             raise ActionError("key takes a single key; use hotkey for combos")
         action.text = "+".join(parts)

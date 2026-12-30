@@ -53,7 +53,7 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-🐾 PawPilot 0.2.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+🐾 PawPilot 0.3.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
 🐾 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
 🐾 [1] Notepad is not open yet; opening the Run dialog
 🐾 PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
@@ -87,6 +87,10 @@ python -m pawpilot [goal ...] [options]
   --countdown SECONDS    abort window before starting (default 3)
   --stop-file PATH       stop before next action if this file appears
   --save-screenshots DIR also save step screenshots (off by default: privacy)
+  --image-width N        screenshot width sent to model (default 1600)
+  --no-grid              no labelled 0-1000 grid overlay on screenshots
+  --no-verify            skip zoom-crop verification before clicks
+  --repeat-limit N       max clicks per target before repeats are blocked (2)
   --check                verify Ollama + model, then exit
   --list-models          list installed Ollama models
 ```
@@ -106,8 +110,24 @@ downscaling the screenshot for the model never skews clicks.
 | `qwen2.5vl:3b` | Faster / smaller GPUs, weaker grounding. |
 | `llama3.2-vision:11b` | Alternative if you already have it. |
 
-Smaller models miss small UI targets more often — that's the main accuracy
-limit today, and confirmation mode is how you stay in control while it learns.
+Smaller models miss small UI targets more often, so PawPilot stacks four
+countermeasures (all on by default):
+
+1. **Keyboard first** — opening an app is `win+r` + program name + Enter,
+   never an icon hunt. The planner is told this deterministically when the
+   goal names a known app.
+2. **Grid overlay** — screenshots sent to the model carry a labelled
+   0–1000 grid (major lines every 100, faint every 50), so coordinates are
+   read off the image instead of guessed.
+3. **Zoom verification** — before a click executes, the model re-checks it
+   on a magnified crop with a crosshair at the exact landing spot and can
+   correct the coordinates, or veto the click if the target isn't there.
+4. **No repeat misses** — each action's outcome is measured (did the screen
+   change?). A click that visibly did nothing, or a third click on the same
+   target, is blocked and the planner must switch strategy.
+
+That costs one extra model call per click; `--no-verify` trades accuracy
+for speed.
 
 ## Architecture
 
@@ -138,7 +158,7 @@ pawpilot/
   ollama_client.py  Ollama health/model check + chat (JSON mode)
   screen.py         screenshot capture (RAM only) + downscale
   config.py         defaults + PAWPILOT_MODEL / PAWPILOT_OLLAMA_URL env
-tests/              26 headless unit tests (no desktop or Ollama needed)
+tests/              40 headless unit tests (no desktop or Ollama needed)
 ```
 
 ## Development
@@ -153,8 +173,9 @@ tested without a real desktop.
 
 ## Status
 
-**v0.2.0 — runnable MVP.** Core loop, safety gate, emergency stop, dry-run and
-Ollama checks are in and tested. Next: better grounding (element detection),
+**v0.3.0 — click accuracy.** Keyboard-first app launch, grid overlay,
+zoom-crop click verification and repeat-miss blocking, on top of the v0.2.0
+MVP loop. Next: element detection for grounding,
 multi-monitor support, app-specific skills, and a small GUI.
 
 Known limits: primary monitor only; needs a real desktop session
