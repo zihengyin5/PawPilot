@@ -288,3 +288,18 @@ class TestBuildScript(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNoFlicker(unittest.TestCase):
+    def test_nvidia_smi_no_console_window_on_windows(self):
+        from unittest import mock
+        import pawpilot.gui as gui
+        fake = mock.Mock(stdout="10, 1024, 8192\n")
+        with mock.patch.object(gui.os, "name", "nt"), \
+                mock.patch.object(gui.subprocess, "CREATE_NO_WINDOW",
+                                  0x08000000, create=True), \
+                mock.patch.object(gui.subprocess, "run",
+                                  return_value=fake) as run:
+            gui.collect_stats()
+        self.assertEqual(run.call_args.kwargs.get("creationflags"),
+                         0x08000000)

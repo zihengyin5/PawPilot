@@ -15,6 +15,7 @@ Qt, so they are unit-tested headless::
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -169,6 +170,14 @@ def read_cpu_times() -> tuple[float, float] | None:
         return None
 
 
+def _no_window_kwargs() -> dict:
+    """Windows: stop child console apps (nvidia-smi) flashing a black
+    console window every poll, esp. when GUI runs under pythonw."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
 def collect_stats(prev_cpu=None) -> tuple[dict, tuple | None]:
     """One overlay sample. Missing sources stay None (-> '--')."""
     stats: dict = {"gpu": None, "vram_used_gb": None,
@@ -178,7 +187,7 @@ def collect_stats(prev_cpu=None) -> tuple[dict, tuple | None]:
             ["nvidia-smi",
              "--query-gpu=utilization.gpu,memory.used,memory.total",
              "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=3)
+            capture_output=True, text=True, timeout=3, **_no_window_kwargs())
         parsed = parse_nvidia_smi(out.stdout)
         if parsed:
             stats.update(parsed)
@@ -472,6 +481,8 @@ if QT_AVAILABLE:
             self.gpu_bar = QProgressBar()
             self.vram_bar = QProgressBar()
             self.cpu_bar = QProgressBar()
+            for label in (self.gpu_label, self.vram_label, self.cpu_label):
+                label.setFixedWidth(92)
             for bar in (self.gpu_bar, self.vram_bar, self.cpu_bar):
                 bar.setRange(0, 100)
                 bar.setValue(0)
@@ -555,14 +566,31 @@ if QT_AVAILABLE:
 
         def _on_stats(self, stats: dict) -> None:
             labels = format_overlay(stats)
-            self.gpu_label.setText(labels["gpu"])
-            self.vram_label.setText(labels["vram"])
-            self.cpu_label.setText(labels["cpu"])
-            self.gpu_bar.setValue(int(stats["gpu"] or 0))
-            self.cpu_bar.setValue(int(stats["cpu"] or 0))
             used, total = stats.get("vram_used_gb"), stats.get("vram_total_gb")
-            self.vram_bar.setValue(
-                int(100 * used / total) if used and total else 0)
+            updates = (
+                (self.gpu_label, labels["gpu"]),
+                (self.vram_label, labels["vram"]),
+                (self.cpu_label, labels["cpu"]),
+            )
+            bars = (
+                (self.gpu_bar, int(stats["gpu"] or 0)),
+                (self.cpu_bar, int(stats["cpu"] or 0)),
+                (self.vram_bar,
+                 int(100 * used / total) if used and total else 0),
+            )
+            if all(w.text() == t for w, t in updates) and \
+                    all(b.value() == v for b, v in bars):
+                return  # nothing changed: no repaint, no flicker
+            self.setUpdatesEnabled(False)
+            try:
+                for widget, text in updates:
+                    if widget.text() != text:
+                        widget.setText(text)
+                for bar, value in bars:
+                    if bar.value() != value:
+                        bar.setValue(value)
+            finally:
+                self.setUpdatesEnabled(True)
 
         def _log(self, text: str) -> None:
             self.log_view.appendPlainText(text)

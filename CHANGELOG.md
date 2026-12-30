@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 — 2026-12-31
+
+- Fixed GUI flicker: the GPU/VRAM/CPU poller ran `nvidia-smi` every
+  2s without CREATE_NO_WINDOW, so a black console window flashed on
+  Windows (visible under pythonw). Stats labels are now fixed-width
+  (no layout jitter as numbers change) and unchanged samples skip
+  repaint entirely; changed values update in one batched pass.
+
 ## 0.7.2 — 2026-12-31
 
 - Settings STILL opened the Registry Editor; root cause found: the Run

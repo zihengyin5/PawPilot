@@ -103,7 +103,7 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-PawPilot 0.7.2 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+PawPilot 0.7.3 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
 [1] launching notepad (forced, direct)
 PawPilot wants to launch 'notepad' (direct, no Run dialog). Allow? [y/N] y
