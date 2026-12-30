@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pawpilot"
-version = "0.3.1"
+version = "0.4.0"
 description = "Local AI agent that drives your computer via Ollama vision models. Screenshots never leave your machine."
 readme = "README.md"
 license = { text = "MIT" }
@@ -16,8 +16,12 @@ dependencies = [
     "pyperclip>=1.8",
 ]
 
+[project.optional-dependencies]
+gui = ["PySide6>=6.6"]
+
 [project.scripts]
 pawpilot = "pawpilot.cli:main"
+pawpilot-gui = "pawpilot.gui:main"
 
 [tool.setuptools]
 packages = ["pawpilot"]

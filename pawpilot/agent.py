@@ -43,7 +43,8 @@ class AgentResult:
 
 class Agent:
     def __init__(self, config: Config, planner, capture_fn, executor_factory,
-                 confirm_fn=confirm, print_fn=print, sleep_fn=time.sleep):
+                 confirm_fn=confirm, print_fn=print, sleep_fn=time.sleep,
+                 stop_check=None):
         self.config = config
         self.planner = planner
         self.capture_fn = capture_fn
@@ -51,6 +52,9 @@ class Agent:
         self.confirm_fn = confirm_fn
         self.print = print_fn
         self.sleep = sleep_fn
+        # Optional () -> bool polled before each step / execution; the GUI
+        # stop button uses it (CLI uses Ctrl+C / stop file instead).
+        self.stop_check = stop_check
 
     def _maybe_save(self, screenshot, step_no: int) -> None:
         directory = self.config.save_screenshots
@@ -118,6 +122,8 @@ class Agent:
         try:
             countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print)
             for step_no in range(1, cfg.max_steps + 1):
+                if self.stop_check is not None and self.stop_check():
+                    raise EmergencyStop("Stopped by user (stop button)")
                 check_stop_file(cfg.stop_file)
                 shot = self.capture_fn(cfg.max_image_width)
                 self._maybe_save(shot, step_no)
@@ -186,6 +192,8 @@ class Agent:
                     self.print("⛔ Stopped by user (action not allowed)")
                     return AgentResult("stopped_by_user", len(history), history,
                                        action.describe())
+                if self.stop_check is not None and self.stop_check():
+                    raise EmergencyStop("Stopped by user (stop button)")
                 check_stop_file(cfg.stop_file)
                 executor.execute(action)
                 entry = {"action": action.describe(), "type": action.type,

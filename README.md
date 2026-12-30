@@ -49,6 +49,42 @@ python -m pawpilot --dry-run "open notepad and write hello"
 python -m pawpilot "open notepad and write hello"
 ```
 
+## GUI client
+
+Prefer clicking to typing commands? There is a PySide6 client with a goal
+input, model picker (populated from your Ollama), confirmation-mode and
+dry-run options, start/stop buttons, a live log, and a confirmation dialog
+before every risky action. It drives the exact same agent loop as the CLI.
+
+```bash
+pip install -r requirements-gui.txt
+python -m pawpilot --gui        # or: pawpilot-gui / python pawpilot_gui.py
+```
+
+Notes:
+
+- **Stop** takes effect at the next step boundary: a model call already in
+  flight cannot be cancelled, but nothing executes after it returns, and a
+  pending confirmation is released as "no".
+- The window minimises itself when a run starts (toggleable), so it does
+  not cover the app being controlled or confuse the model's screenshots.
+  The confirmation dialog still pops up, on top, defaulting to "refuse".
+- Closing the window mid-run asks first, then stops the agent.
+
+### Packaging a Windows exe
+
+```powershell
+pip install -r requirements-gui.txt pyinstaller
+python build_gui.py             # -> dist\PawPilot.exe
+```
+
+`build_gui.py` runs PyInstaller `--onefile --windowed` on `pawpilot_gui.py`.
+Build on Windows (PyInstaller does not cross-compile); the first build takes
+a few minutes. The exe bundles Python + PySide6 + PawPilot, but **not**
+Ollama or any model — the target machine still needs Ollama running with a
+vision model pulled (`ollama pull qwen2.5vl:7b`). Unsigned exes will trigger
+a Windows SmartScreen prompt on first launch ("More info" -> "Run anyway").
+
 A run looks like this:
 
 ```text
@@ -152,6 +188,7 @@ goal
 ```text
 pawpilot/
   cli.py            argument parsing, startup checks, exit codes
+  gui.py            PySide6 client: goal input, model picker, log, confirm dialog
   agent.py          the loop: capture → plan → confirm → execute
   planner.py        prompt + robust JSON step parsing
   actions.py        action schema, validation, 0–1000 → pixel conversion
@@ -160,7 +197,7 @@ pawpilot/
   ollama_client.py  Ollama health/model check + chat (JSON mode)
   screen.py         screenshot capture (RAM only) + downscale
   config.py         defaults + PAWPILOT_MODEL / PAWPILOT_OLLAMA_URL env
-tests/              40 headless unit tests (no desktop or Ollama needed)
+tests/              57 unit tests (Qt tests run offscreen, skipped without PySide6)
 ```
 
 ## Development
@@ -175,10 +212,12 @@ tested without a real desktop.
 
 ## Status
 
-**v0.3.1 — forced app launch.** Keyboard-first app launch, grid overlay,
-zoom-crop click verification and repeat-miss blocking, on top of the v0.2.0
-MVP loop. Next: element detection for grounding,
-multi-monitor support, app-specific skills, and a small GUI.
+**v0.4.0 — GUI client.** PySide6 window (goal input, model picker,
+start/stop, live log, confirmation dialog) over the same agent loop, plus
+a PyInstaller build script for a single-file Windows exe. Keyboard-first
+app launch, grid overlay, zoom-crop click verification and repeat-miss
+blocking underneath. Next: element detection for grounding,
+multi-monitor support, app-specific skills.
 
 Known limits: primary monitor only; needs a real desktop session
 (Windows/macOS/X11 — not headless, Wayland capture may fail); model quality

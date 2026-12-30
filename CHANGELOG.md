@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 — 2026-12-31
+
+- PySide6 GUI client (`pawpilot/gui.py`): goal input, model picker fed from
+  Ollama's installed-model list, confirmation-mode / dry-run / max-steps
+  options, start/stop buttons, live log, and a confirmation dialog
+  (default: refuse) before risky actions. The agent runs in a worker
+  thread; its print/confirm hooks are bridged to the UI, so the loop,
+  safety gate and forced app launch are exactly the CLI's.
+- Stop button: the agent gained a `stop_check` hook polled before each
+  step and before execution; stopping also releases a pending
+  confirmation as "no". A model call in flight cannot be cancelled, but
+  nothing executes after it returns.
+- Launch it with `python -m pawpilot --gui`, `pawpilot-gui`, or
+  `python pawpilot_gui.py` (needs `requirements-gui.txt`; the CLI keeps
+  working without PySide6).
+- Packaging: `build_gui.py` builds a single-file windowed
+  `dist/PawPilot.exe` via PyInstaller. Ollama + model are not bundled.
+- 57 tests (14 new: GUI helpers, confirm gate, stop hook, offscreen Qt
+  window/dialog wiring, build command).
+
 ## 0.3.1 — 2026-12-30
 
 - Forced app-launch sequence: when the goal opens a known app, the agent

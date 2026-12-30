@@ -53,6 +53,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repeat-limit", type=int, default=2,
                    help="max clicks on the same target before PawPilot blocks "
                         "repeats and forces a strategy switch (default 2)")
+    p.add_argument("--gui", action="store_true",
+                   help="open the PySide6 GUI client (needs requirements-gui.txt)")
     p.add_argument("--check", action="store_true",
                    help="only verify Ollama + model, then exit")
     p.add_argument("--list-models", action="store_true",
@@ -83,6 +85,9 @@ def config_from_args(args) -> Config:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.gui:
+        from .gui import main as gui_main
+        return gui_main()
     try:
         cfg = config_from_args(args)
     except ValueError as e:
