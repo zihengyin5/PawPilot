@@ -1,12 +1,103 @@
-"""Mouse & keyboard execution via pyautogui."""
-import pyautogui
-pyautogui.FAILSAFE = True  # slam mouse to corner to abort
+"""Mouse & keyboard execution.
 
-def execute(action: dict):
-    t = action["type"]
-    if t == "click": pyautogui.click(action["x"], action["y"])
-    elif t == "type": pyautogui.typewrite(action["text"], interval=0.02)
-    elif t == "key": pyautogui.press(action["text"])
-    elif t == "scroll": pyautogui.scroll(action.get("y", -5))
-    elif t == "wait": pyautogui.sleep(1)
-    else: raise ValueError(f"unknown action {t}")
+pyautogui is imported lazily so the package (and its tests) import fine on
+headless machines. DryRunExecutor records actions without touching the OS —
+use it to preview exactly what the agent would do.
+"""
+from __future__ import annotations
+
+import time
+
+from .actions import Action
+from .safety import EmergencyStop
+
+
+class DryRunExecutor:
+    def __init__(self, screen_w: int = 1920, screen_h: int = 1080, print_fn=print):
+        self.screen_w, self.screen_h = screen_w, screen_h
+        self.print_fn = print_fn
+        self.executed: list[Action] = []
+
+    def execute(self, action: Action) -> None:
+        self.executed.append(action)
+        detail = action.describe()
+        if action.x is not None and action.y is not None:
+            px, py = action.to_pixels(self.screen_w, self.screen_h)
+            detail += f" -> pixel ({px}, {py})"
+        self.print_fn(f"🧪 [dry-run] would {detail}")
+
+
+class PyAutoGuiExecutor:
+    def __init__(self, screen_w: int, screen_h: int):
+        try:
+            import pyautogui
+        except ImportError as e:  # pragma: no cover
+            raise RuntimeError(
+                "pyautogui is required: pip install -r requirements.txt"
+            ) from e
+        pyautogui.FAILSAFE = True  # slam mouse to a corner to abort
+        pyautogui.PAUSE = 0.1
+        self.gui = pyautogui
+        self.screen_w, self.screen_h = screen_w, screen_h
+
+    def _point(self, action: Action) -> tuple[int, int]:
+        return action.to_pixels(self.screen_w, self.screen_h)
+
+    def _type_text(self, text: str) -> None:
+        if text.isascii():
+            self.gui.write(text, interval=0.02)
+            return
+        # pyautogui cannot type most non-ASCII (e.g. Chinese/Japanese) directly;
+        # paste via clipboard instead, restoring nothing (clipboard is replaced).
+        try:
+            import pyperclip
+        except ImportError as e:
+            raise RuntimeError(
+                "Typing non-ASCII text needs pyperclip: pip install pyperclip"
+            ) from e
+        pyperclip.copy(text)
+        self.gui.hotkey("ctrl", "v")
+
+    def execute(self, action: Action) -> None:
+        gui = self.gui
+        try:
+            t = action.type
+            if t in ("click", "double_click", "right_click", "move"):
+                x, y = self._point(action)
+                gui.moveTo(x, y, duration=0.25)
+                if t == "click":
+                    gui.click(x, y)
+                elif t == "double_click":
+                    gui.doubleClick(x, y)
+                elif t == "right_click":
+                    gui.rightClick(x, y)
+            elif t == "type":
+                self._type_text(action.text)
+            elif t == "key":
+                gui.press(action.text)
+            elif t == "hotkey":
+                gui.hotkey(*action.text.split("+"))
+            elif t == "scroll":
+                if action.x is not None and action.y is not None:
+                    x, y = self._point(action)
+                    gui.moveTo(x, y, duration=0.2)
+                gui.scroll(action.amount)
+            elif t == "wait":
+                time.sleep(action.seconds)
+            else:  # pragma: no cover - parse_action already rejects these
+                raise ValueError(f"unknown action {t}")
+        except gui.FailSafeException as e:
+            raise EmergencyStop(
+                "Emergency stop: mouse slammed to a screen corner"
+            ) from e
+
+
+def make_executor(dry_run: bool, screen_w: int, screen_h: int):
+    if dry_run:
+        return DryRunExecutor(screen_w, screen_h)
+    return PyAutoGuiExecutor(screen_w, screen_h)
+
+
+def execute(action: Action, screen_w: int = 1920, screen_h: int = 1080) -> None:
+    """Backwards-compatible one-shot helper."""
+    PyAutoGuiExecutor(screen_w, screen_h).execute(action)

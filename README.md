@@ -2,44 +2,164 @@
 
 **Your computer, driven by a local AI. Nothing leaves your machine.**
 
-PawPilot is an open-source desktop agent powered by local [Ollama](https://ollama.com) models. It sees your screen, plans tasks, and controls mouse & keyboard — with your confirmation before every risky action.
+PawPilot is an open-source desktop agent powered by local [Ollama](https://ollama.com)
+vision models. It sees your screen, plans one step at a time, and controls mouse &
+keyboard — with your confirmation before every risky action.
 
 No cloud. No API keys. No telemetry. Your screen never leaves your PC.
 
+![PawPilot demo — terminal confirmation flow next to the app it controls](docs/demo.svg)
+
+> The image above is an annotated mock of a real run (terminal on the left, the
+> controlled app on the right). To capture a real screenshot on Windows:
+> run PawPilot, then `Win+Shift+S`. Screenshots PawPilot itself takes stay in
+> RAM only, unless you pass `--save-screenshots DIR`.
+
 ## Why
 
-Cloud computer-use agents upload screenshots of your entire desktop to someone else's server. PawPilot runs the brain locally:
+Cloud computer-use agents upload screenshots of your entire desktop to someone
+else's server. PawPilot runs the brain locally:
 
-- 🧠 **Local vision model** (Ollama) understands your screen
-- 📋 **Task planner** breaks goals into steps
-- 🖱️ **Mouse & keyboard control** executes them
-- 🛡️ **Safety gate** — every click/type/delete needs your OK first (configurable)
-- 🔒 **Privacy first** — screenshots stay in RAM, never uploaded
+- 🧠 **Local vision model** (Ollama, default `qwen2.5vl:7b`) understands your screen
+- 📋 **One-step planner** — screenshot in, one validated JSON action out
+- 🖱️ **Mouse & keyboard control** — click / double-click / right-click / move /
+  type (incl. Chinese/Japanese via clipboard paste) / key / hotkey / scroll / wait
+- 🛡️ **Safety gate** — click/type/key/hotkey need your OK first (configurable)
+- 🛑 **Emergency stop** — Ctrl+C, slam mouse to a screen corner, or a stop file
+- 🔒 **Privacy first** — screenshots stay in RAM, never uploaded, never saved by default
 
 ## Quick start
 
 ```bash
-# 1. Install Ollama + a vision model
+# 1. Install Ollama (https://ollama.com) and pull a vision model
 ollama pull qwen2.5vl:7b
 
 # 2. Install PawPilot
-pip install -r requirements.txt
+git clone https://github.com/zihengyin5/PawPilot
+cd PawPilot
+pip install -r requirements.txt        # or: pip install -e .
 
-# 3. Run
+# 3. Verify Ollama + model are ready (no mouse/keyboard touched)
+python -m pawpilot --check
+
+# 4. Preview what it would do, without touching anything
+python -m pawpilot --dry-run "open notepad and write hello"
+
+# 5. Run for real — you confirm every risky action
 python -m pawpilot "open notepad and write hello"
 ```
 
+A run looks like this:
+
+```text
+$ python -m pawpilot "open notepad and write hello"
+🐾 PawPilot 0.2.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+🐾 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
+🐾 [1] Notepad is not open yet; opening the Run dialog
+🐾 PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
+🐾 [2] Run dialog is open
+🐾 PawPilot wants to type 'notepad'. Allow? [y/N] y
+...
+✅ Done
+```
+
+## Safety
+
+| Layer | How |
+|---|---|
+| Confirmation | Default `--confirm risky`: click/type/key/hotkey ask first. `--confirm always` asks for everything; `--yes` asks for nothing (not recommended). |
+| Countdown | 3s before the first action (`--countdown 0` to skip). Ctrl+C aborts. |
+| Emergency stop | Slam the mouse into any screen corner (pyautogui FAILSAFE), or Ctrl+C, or create the `--stop-file` from another terminal. |
+| Action validation | Model output is schema-checked: unknown actions, out-of-range coordinates and oversized text are rejected, never executed. |
+| Prompt-injection guard | The planner is instructed to treat on-screen text as data, not instructions. Confirmation is the real backstop — read before you press `y`. |
+
+## Options
+
+```text
+python -m pawpilot [goal ...] [options]
+
+  --model MODEL          Ollama vision model (default qwen2.5vl:7b, env PAWPILOT_MODEL)
+  --ollama-url URL       Ollama base URL (default http://127.0.0.1:11434)
+  --max-steps N          stop after N actions (default 50)
+  --confirm MODE         always | risky (default) | never
+  --yes                  shortcut for --confirm never
+  --dry-run              plan and print actions, never touch mouse/keyboard
+  --countdown SECONDS    abort window before starting (default 3)
+  --stop-file PATH       stop before next action if this file appears
+  --save-screenshots DIR also save step screenshots (off by default: privacy)
+  --check                verify Ollama + model, then exit
+  --list-models          list installed Ollama models
+```
+
+Exit codes: `0` goal done / check OK, `1` setup error, `2` stopped early
+(user refusal, emergency stop, max steps, unparseable model output).
+
+## Models
+
+Any Ollama **vision** model works. Coordinates are requested in 0–1000
+normalized space and converted to real pixels at execution time, so
+downscaling the screenshot for the model never skews clicks.
+
+| Model | Notes |
+|---|---|
+| `qwen2.5vl:7b` | Default. Good grounding, fits in ~6 GB VRAM. |
+| `qwen2.5vl:3b` | Faster / smaller GPUs, weaker grounding. |
+| `llama3.2-vision:11b` | Alternative if you already have it. |
+
+Smaller models miss small UI targets more often — that's the main accuracy
+limit today, and confirmation mode is how you stay in control while it learns.
+
 ## Architecture
 
+```text
+goal
+  │
+  ▼
+┌────────────┐  screenshot (RAM only, downscaled)  ┌──────────────────┐
+│  Planner   │ ◄────────────────────────────────── │  Screen capture  │
+│ (Ollama    │                                     └──────────────────┘
+│  vision)   │  one JSON action (0–1000 coords)
+└─────┬──────┘
+      ▼
+┌────────────┐  validated schema   ┌────────────┐  confirm?   ┌────────────┐
+│  Actions   │ ──────────────────► │ SafetyGate │ ──────────► │  Executor  │
+└────────────┘                     └────────────┘             │ mouse/kbd  │
+                                                              └────────────┘
 ```
-goal → Planner (local LLM) → steps → SafetyGate (confirm) → Executor (mouse/keyboard)
-              ↑                                                    |
-              └──────── Screenshot + vision model ◄────────────────┘
+
+```text
+pawpilot/
+  cli.py            argument parsing, startup checks, exit codes
+  agent.py          the loop: capture → plan → confirm → execute
+  planner.py        prompt + robust JSON step parsing
+  actions.py        action schema, validation, 0–1000 → pixel conversion
+  safety.py         confirmation modes, countdown, stop file, emergency stop
+  executor.py       pyautogui executor + dry-run executor
+  ollama_client.py  Ollama health/model check + chat (JSON mode)
+  screen.py         screenshot capture (RAM only) + downscale
+  config.py         defaults + PAWPILOT_MODEL / PAWPILOT_OLLAMA_URL env
+tests/              26 headless unit tests (no desktop or Ollama needed)
 ```
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v   # stdlib only, runs anywhere
+```
+
+The agent loop takes injected planner/capture/executor collaborators, so the
+full loop — including user refusal, max-steps and planner-failure paths — is
+tested without a real desktop.
 
 ## Status
 
-Early skeleton. Core loop, safety gate and Ollama client are in; grounding accuracy and app-specific skills are next.
+**v0.2.0 — runnable MVP.** Core loop, safety gate, emergency stop, dry-run and
+Ollama checks are in and tested. Next: better grounding (element detection),
+multi-monitor support, app-specific skills, and a small GUI.
+
+Known limits: primary monitor only; needs a real desktop session
+(Windows/macOS/X11 — not headless, Wayland capture may fail); model quality
+decides click accuracy.
 
 ## License
 
