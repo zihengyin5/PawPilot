@@ -72,17 +72,16 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(agent.run("goal").status, "done")
 
 
-    def test_launch_sequence_is_exactly_win_r_type_enter(self):
+    def test_launch_sequence_is_one_direct_launch(self):
         steps = launch_sequence("open notepad and type hello pawpilot")
         self.assertEqual([(s.action.type, s.action.text) for s in steps],
-                         [("hotkey", "win+r"), ("type", "notepad"),
-                          ("key", "enter")])
+                         [("launch", "notepad")])
         self.assertEqual(launch_sequence("click the OK button"), [])
 
     def test_forced_launch_runs_before_planner_is_consulted(self):
-        # Regression: model pressed win+r, then clicked an icon instead of
-        # typing "notepad" and opened the Registry Editor. The first three
-        # steps must now come from code; the planner only sees step 4.
+        # Regression: win+r launches opened the Registry Editor (icon
+        # click, then Run-box history re-run). Launch is now one direct
+        # internal step from code; the planner only sees step 2.
         agent, executor = make_agent([
             '{"done": false, "reason": "type hello", '
             '"action": {"type": "type", "text": "hello pawpilot"}}',
@@ -92,19 +91,16 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(result.status, "done")
         self.assertEqual(
             [(a.type, a.text) for a in executor.executed],
-            [("hotkey", "win+r"), ("type", "notepad"), ("key", "enter"),
-             ("type", "hello pawpilot")])
+            [("launch", "notepad"), ("type", "hello pawpilot")])
         self.assertNotIn("click", [a.type for a in executor.executed])
 
-    def test_refusal_mid_forced_sequence_stops(self):
-        answers = iter([True, False])  # allow win+r, refuse typing
+    def test_refusal_of_forced_launch_stops(self):
         agent, executor = make_agent(
             ['{"done": true, "reason": "unreached"}'],
-            confirm_fn=lambda a, m: next(answers))
+            confirm_fn=lambda a, m: False)  # refuse the launch
         result = agent.run("open notepad")
         self.assertEqual(result.status, "stopped_by_user")
-        self.assertEqual([(a.type, a.text) for a in executor.executed],
-                         [("hotkey", "win+r")])
+        self.assertEqual(executor.executed, [])
 
 
 if __name__ == "__main__":

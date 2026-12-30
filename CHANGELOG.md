@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2 — 2026-12-31
+
+- Settings STILL opened the Registry Editor; root cause found: the Run
+  dialog pre-fills its history (the last command, "regedit" from the
+  earlier mishap), and between the GUI confirm dialogs the pasted
+  "ms-settings:" could miss the Run box (modal focus steal), so Enter
+  re-ran the stale history entry. App launch no longer uses win+r at
+  all: one internal, allowlisted "launch" step executed directly via
+  os.startfile (ShellExecute: URIs + App Paths) with subprocess
+  fallback. The model cannot request "launch" (not in the action
+  schema), and regedit is not launchable. One confirmation instead of
+  three. The planner prompt now also tells the model to ctrl+a-clear
+  the Run box if it ever opens an unknown app itself.
+
 ## 0.7.1 — 2026-12-31
 
 - Bubu is now the software icon: window, taskbar, and packaged exe.

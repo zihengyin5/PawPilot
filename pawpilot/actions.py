@@ -15,7 +15,18 @@ ACTION_TYPES = {
 }
 # Actions that change state on the user's machine and need confirmation
 # in the default "risky" mode.
-RISKY_TYPES = {"click", "double_click", "right_click", "type", "key", "hotkey"}
+RISKY_TYPES = {"click", "double_click", "right_click", "type", "key", "hotkey",
+               "launch"}
+# "launch" is INTERNAL ONLY: built by planner.launch_sequence for known
+# apps, executed via subprocess/os.startfile. It is deliberately absent
+# from ACTION_TYPES, so model output can never request launching an
+# arbitrary program. Only these programs may be launched (planner's
+# APP_LAUNCH values must stay a subset; a test enforces it).
+LAUNCH_PROGRAMS = {
+    "notepad", "calc", "mspaint", "explorer", "cmd", "powershell",
+    "chrome", "msedge", "firefox", "code", "winword", "excel",
+    "powerpnt", "ms-settings:", "control", "taskmgr",
+}
 POINT_TYPES = {"click", "double_click", "right_click", "move"}
 MAX_TEXT_LEN = 2000
 MAX_WAIT_SECONDS = 30.0
@@ -60,6 +71,8 @@ class Action:
             if self.target:
                 return f"{self.type} {self.target!r} at ({self.x}, {self.y}) [0-1000 scale]"
             return f"{self.type} at ({self.x}, {self.y}) [0-1000 scale]"
+        if self.type == "launch":
+            return f"launch {self.text!r} (direct, no Run dialog)"
         if self.type == "type":
             shown = self.text if len(self.text) <= 80 else self.text[:77] + "..."
             return f"type {shown!r}"

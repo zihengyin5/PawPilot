@@ -6,9 +6,12 @@ use it to preview exactly what the agent would do.
 """
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
 
-from .actions import Action
+from .actions import LAUNCH_PROGRAMS, Action
 from .safety import EmergencyStop
 
 
@@ -63,7 +66,33 @@ class PyAutoGuiExecutor:
         pyperclip.copy(text)
         self.gui.hotkey("ctrl", "v")
 
+    def _launch(self, program: str) -> None:
+        """Launch a known app directly — never via the Run dialog.
+
+        Why: the win+r sequence kept opening the Registry Editor instead
+        of Settings. The Run box pre-fills its history (last command,
+        e.g. "regedit" from an earlier mishap); between the GUI confirm
+        dialogs the paste of "ms-settings:" could miss the Run box
+        (focus stolen by the modal), and the following Enter then
+        re-ran the stale history entry. Direct launch has no history,
+        no focus, no keyboard layout: os.startfile (ShellExecute)
+        resolves URIs (ms-settings:) and App Paths names (chrome,
+        code, winword); subprocess is the fallback.
+        """
+        if program not in LAUNCH_PROGRAMS:
+            raise ValueError(f"launch not allowed: {program!r}")
+        if sys.platform == "win32" and hasattr(os, "startfile"):
+            try:
+                os.startfile(program)  # noqa: S606 - allowlisted above
+                return
+            except OSError:
+                pass  # fall through to subprocess
+        subprocess.Popen([program])  # noqa: S603 - allowlisted above
+
     def execute(self, action: Action) -> None:
+        if action.type == "launch":
+            self._launch(action.text)
+            return
         gui = self.gui
         try:
             t = action.type

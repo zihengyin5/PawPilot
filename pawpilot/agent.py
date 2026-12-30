@@ -10,9 +10,10 @@ switch strategy (keyboard first); each action's outcome is measured by
 comparing screen fingerprints and fed back into the history.
 
 App launches are forced in code, not prompted: when the goal opens a
-known app, the first three steps are win+r -> type program -> enter
-(``planner.launch_sequence``) and the planner is not consulted until
-they have run. Confirmation/safety gates still apply to each step.
+known app, the first step is a direct internal "launch"
+(``planner.launch_sequence``, subprocess/os.startfile — no Run dialog,
+whose history pre-fill kept re-opening the Registry Editor) and the
+planner is not consulted until it has run. Confirmation still applies.
 """
 from __future__ import annotations
 
@@ -118,7 +119,7 @@ class Agent:
         executor = None
         prev_fingerprint = None
         pending: dict | None = None  # last executed entry awaiting its outcome
-        forced = launch_sequence(goal)  # win+r -> type -> enter, no model
+        forced = launch_sequence(goal)  # direct launch, no model, no Run dialog
         try:
             countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print)
             for step_no in range(1, cfg.max_steps + 1):

@@ -79,12 +79,11 @@ class TestPlannerGrounding(unittest.TestCase):
         self.assertEqual(detect_app("打开记事本"), "notepad")
         self.assertIsNone(detect_app("click the OK button"))
         hint = strategy_hint("open notepad and type hello", [])
-        self.assertIn("win+r", hint)
         self.assertIn("Do NOT click", hint)
         done_hint = strategy_hint("open notepad", [
-            {"action": "hotkey 'win+r'", "type": "hotkey"},
-            {"action": "type 'notepad'", "type": "type"}])
-        self.assertIn("enter", done_hint)
+            {"action": "launch 'notepad' (direct, no Run dialog)",
+             "type": "launch"}])
+        self.assertIn("already launched", done_hint)
 
     def test_repeated_click_hint(self):
         history = [{"action": "click", "type": "click", "target": "notepad icon"},

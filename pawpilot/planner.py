@@ -3,12 +3,13 @@
 Click accuracy strategy (learned the hard way: qwen2.5vl:7b repeatedly
 clicked the wrong spot for the Notepad icon):
 
-1. Keyboard first — opening an app is a hotkey + typing, never an icon hunt.
-   This is NOT left to the model: ``launch_sequence`` builds the three
-   steps (win+r -> type program -> enter) in code and the agent executes
-   them before the planner is ever consulted. A prompt hint alone failed
-   in the wild: after win+r the model clicked an icon instead of typing
-   and opened the Registry Editor.
+1. Keyboard first — opening an app is never an icon hunt, and not even
+   win+r any more: ``launch_sequence`` builds ONE internal "launch" step
+   (subprocess/os.startfile) in code and the agent executes it before
+   the planner is consulted. The win+r variant failed twice in the wild:
+   the model clicked an icon instead of typing, and later the Run box's
+   pre-filled history ("regedit") was re-run by Enter when the pasted
+   "ms-settings:" missed the box between GUI confirm dialogs.
 2. The screenshot carries a labelled 0-1000 grid, so coordinates are read
    off the image instead of guessed.
 3. Every proposed click is verified on a zoomed crop with a crosshair
@@ -42,10 +43,11 @@ Action types:
 - wait: {"type": "wait", "seconds": 2}
 
 STRATEGY — keyboard first, mouse last:
-- To OPEN an app, NEVER hunt for its desktop/taskbar icon. On Windows use
-  hotkey "win+r", then type the program name (notepad, calc, mspaint,
-  explorer, cmd, powershell, chrome, msedge, code, winword, excel), then
-  key "enter". One action per step, in that order.
+- To OPEN an app, NEVER hunt for its desktop/taskbar icon. Known apps are
+  launched for you before you are consulted. For an unknown app on
+  Windows: hotkey "win+r", then hotkey "ctrl+a" to CLEAR the Run box
+  (it pre-fills history — Enter would re-run the old command), then type
+  the program name, then key "enter". One action per step, in that order.
 - Prefer shortcuts generally: ctrl+l (browser address bar), alt+tab
   (switch window), win+d (desktop), ctrl+f (find), tab/enter to navigate
   dialogs, esc to close popups.
@@ -93,8 +95,8 @@ Is the crosshair on the CENTER of that target?
   {{"on_target": false, "dx": 0, "dy": 0, "reason": "target not in crop"}}
 Output ONLY the JSON object."""
 
-# Goal keyword -> program name to type into the Windows Run dialog (win+r).
-# Audited 2026-12-31: every value is a command Windows resolves from Run.
+# Goal keyword -> program launched directly (os.startfile/subprocess).
+# Audited 2026-12-31: every value resolves via ShellExecute/App Paths.
 # Settings is the "ms-settings:" URI — NEVER "regedit" (the Registry Editor
 # kept appearing instead of Settings; there is deliberately no registry
 # mapping at all). A generic "browser/浏览器" maps to Edge because msedge
@@ -147,24 +149,20 @@ class Step:
 
 
 def launch_sequence(goal: str) -> list[Step]:
-    """Forced first steps for goals that open a known app.
+    """Forced first step for goals that open a known app.
 
-    Returns exactly [hotkey win+r, type <program>, key enter], built in
-    code. The agent runs these before asking the planner anything, so a
-    small model cannot improvise (e.g. click an icon after win+r instead
-    of typing the program name). Empty list for other goals.
+    Returns exactly [launch <program>] — ONE internal step executed via
+    subprocess/os.startfile, built in code. The agent runs it before
+    asking the planner anything. (Was win+r -> type -> enter; the Run
+    dialog's history pre-fill kept re-opening the Registry Editor when
+    the typed/pasted command missed the box.) Empty for other goals.
     """
     app = detect_app(goal)
     if not app:
         return []
-    return [
-        Step(done=False, reason=f"launching {app} (forced): open Run dialog",
-             action=Action(type="hotkey", text="win+r")),
-        Step(done=False, reason=f"launching {app} (forced): type program name",
-             action=Action(type="type", text=app)),
-        Step(done=False, reason=f"launching {app} (forced): confirm with Enter",
-             action=Action(type="key", text="enter")),
-    ]
+    return [Step(done=False,
+                 reason=f"launching {app} (forced, direct)",
+                 action=Action(type="launch", text=app))]
 
 
 @dataclass
@@ -245,30 +243,28 @@ def strategy_hint(goal: str, history: list[dict]) -> str:
     hints = []
     actions_text = " ".join(str(h.get("action", "")) for h in history).lower()
     app = detect_app(goal)
-    if app and "win+r" not in actions_text:
+    if app and f"launch '{app}'" in actions_text:
         hints.append(
-            f"KEYBOARD-FIRST (mandatory): this goal opens an app. Do NOT click "
-            f"any icon. Next action must be hotkey \"win+r\"; after that type "
-            f"\"{app}\", then key \"enter\".")
-    elif app and f"type '{app}'" in actions_text and "key 'enter'" not in actions_text:
-        hints.append("The Run dialog should be open with the program name "
-                     "typed. Next action: key \"enter\".")
-    elif app and "win+r" in actions_text and "key 'enter'" in actions_text:
-        hints.append(
-            f"{app} was already launched via win+r + type + enter. Do NOT "
+            f"{app} was already launched directly by PawPilot. Do NOT "
             "click its icon and do NOT launch it again. If its window is "
             "visible, continue with the rest of the goal (or reply done if "
-            "opening it was the whole goal). Only if an error dialog or "
-            "the Run dialog is still visible, deal with that.")
+            "opening it was the whole goal). If it is not visible yet, "
+            "wait one step.")
+    elif app:
+        hints.append(
+            f"KEYBOARD-FIRST (mandatory): this goal opens {app}. Do NOT "
+            "click any icon. It is normally launched for you; if you must "
+            "open it yourself use win+r, then ctrl+a to clear the Run "
+            f'box history, type "{app}", then enter.')
     # Repeated / ineffective clicks -> force a strategy switch.
     clicks = [h for h in history if h.get("type") in
               ("click", "double_click", "right_click")]
     by_target: dict[str, int] = {}
     for h in clicks:
-        t = str(h.get("target", "")).strip().lower()
-        if t:
-            by_target[t] = by_target.get(t, 0) + 1
-    repeated = [t for t, n in by_target.items() if n >= 2]
+        t_ = str(h.get("target", "")).strip().lower()
+        if t_:
+            by_target[t_] = by_target.get(t_, 0) + 1
+    repeated = [t_ for t_, n in by_target.items() if n >= 2]
     ineffective = [h for h in clicks
                    if "no visible change" in str(h.get("outcome", "")).lower()]
     if repeated:

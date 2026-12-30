@@ -2,12 +2,16 @@
 
 Every quick-task goal in the GUI must resolve through APP_LAUNCH to the
 right Windows Run command — in code, never via the model clicking icons.
-Settings is the ms-settings: URI; regedit must never appear.
+Settings is the ms-settings: URI; regedit must never appear. Launch is
+ONE direct internal step (subprocess/os.startfile) — the win+r variant
+kept re-running the Run box's history entry ("regedit") when the pasted
+URI missed the box between GUI confirm dialogs.
 """
 import sys
 import types
 import unittest
 
+from pawpilot.actions import LAUNCH_PROGRAMS, Action, ActionError, parse_action
 from pawpilot.executor import PyAutoGuiExecutor
 from pawpilot.gui import QUICK_TASKS
 from pawpilot.planner import APP_LAUNCH, detect_app, launch_sequence
@@ -21,15 +25,42 @@ class TestSettingsMapping(unittest.TestCase):
         self.assertNotIn("regedit", APP_LAUNCH.values())
         self.assertNotIn("regedit", APP_LAUNCH)
 
-    def test_settings_launch_sequence_types_the_uri(self):
+    def test_settings_launch_is_one_direct_step_no_run_dialog(self):
         steps = launch_sequence("打开设置")
         self.assertEqual([(s.action.type, s.action.text) for s in steps],
-                         [("hotkey", "win+r"), ("type", "ms-settings:"),
-                          ("key", "enter")])
+                         [("launch", "ms-settings:")])
+
+    def test_launch_is_internal_only_and_allowlisted(self):
+        # Model output can never request a launch.
+        with self.assertRaises(ActionError):
+            parse_action({"type": "launch", "text": "regedit"})
+        self.assertTrue(set(APP_LAUNCH.values()) <= LAUNCH_PROGRAMS)
+        self.assertNotIn("regedit", LAUNCH_PROGRAMS)
+        self.assertTrue(Action(type="launch", text="ms-settings:").is_risky)
+
+    def test_executor_launch_uses_startfile_and_rejects_others(self):
+        import pawpilot.executor as ex
+        calls = []
+        executor = object.__new__(PyAutoGuiExecutor)
+        executor.gui = None
+        old_platform, old_startfile = ex.sys.platform, getattr(ex.os, "startfile", None)
+        ex.sys.platform = "win32"
+        ex.os.startfile = lambda p: calls.append(p)
+        try:
+            executor.execute(Action(type="launch", text="ms-settings:"))
+            with self.assertRaises(ValueError):
+                executor.execute(Action(type="launch", text="regedit"))
+        finally:
+            ex.sys.platform = old_platform
+            if old_startfile is None:
+                del ex.os.startfile
+            else:
+                ex.os.startfile = old_startfile
+        self.assertEqual(calls, ["ms-settings:"])
 
 
 class TestAllMappings(unittest.TestCase):
-    # goal -> exact command typed into the Run dialog
+    # goal -> exact program launched directly
     EXPECTED = {
         "打开记事本": "notepad", "open notepad": "notepad",
         "打开计算器": "calc", "open calculator": "calc",
@@ -57,7 +88,7 @@ class TestAllMappings(unittest.TestCase):
         # No quick task may fall through to the model/icon hunting.
         for label, goal in QUICK_TASKS:
             self.assertIsNotNone(detect_app(goal), f"{label}: {goal}")
-            self.assertEqual(len(launch_sequence(goal)), 3, label)
+            self.assertEqual(len(launch_sequence(goal)), 1, label)
 
     def test_ascii_keywords_need_word_boundaries(self):
         self.assertIsNone(detect_app("open password manager"))
