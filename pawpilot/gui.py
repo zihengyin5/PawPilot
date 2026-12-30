@@ -91,10 +91,22 @@ COLORS = {
 }
 
 GOAL_EXAMPLES = (
+    "打开记事本，写一句 hello pawpilot",
+    "打开计算器，算 128 × 46",
+    "打开浏览器，搜索本地 AI",
+    "打开文件资源管理器",
     "open notepad and type hello pawpilot",
-    "打开记事本，写一句 hello",
-    "open calculator and compute 128 * 46",
-    "Organizing your files...",
+)
+
+# One-click common tasks: (button label, goal). Clicking a button fills
+# the goal box and starts immediately — no typing, no second click.
+QUICK_TASKS = (
+    ("📝 记事本写字", "打开记事本，写一句 hello pawpilot"),
+    ("🧮 计算器", "打开计算器，算 128 × 46"),
+    ("🌐 浏览器搜索", "打开浏览器，搜索本地 AI"),
+    ("📁 文件管理", "打开文件资源管理器"),
+    ("🎨 画图", "打开画图"),
+    ("⚙️ 系统设置", "打开设置"),
 )
 
 
@@ -115,7 +127,7 @@ def build_gui_config(model: str, confirm_mode: str = "risky",
 def validate_goal(goal: str) -> str:
     goal = (goal or "").strip()
     if not goal:
-        raise ValueError("先输入目标，例如：open notepad and type hello")
+        raise ValueError("先输入目标，或点上面的快捷任务，例如：打开记事本，写一句 hello")
     return goal
 
 
@@ -364,6 +376,12 @@ if QT_AVAILABLE:
     QPushButton#start:disabled {
         background: rgba(59, 45, 107, 120); color: #5b6285;
     }
+    QPushButton#quick {
+        background: rgba(94, 234, 212, 26); border: 1px solid rgba(94, 234, 212, 90);
+        border-radius: 12px; padding: 10px 6px; font-size: 13px; font-weight: 600;
+    }
+    QPushButton#quick:hover { background: rgba(94, 234, 212, 55); }
+    QPushButton#quick:disabled { color: #5b6285; border-color: #3b2d6b; }
     QPushButton#dockbtn {
         background: rgba(59, 45, 107, 90); border-radius: 14px;
         font-size: 17px; padding: 8px 0;
@@ -579,8 +597,19 @@ if QT_AVAILABLE:
             # -- controls (same as before, restyled) ----------------------
             self.goal_edit = QLineEdit()
             self.goal_edit.setPlaceholderText(
-                "目标，例如：open notepad and type hello pawpilot")
+                "输入中文目标，例如：打开记事本，写一句 hello（回车开始）")
+            self.goal_edit.setMinimumHeight(40)
             self.goal_edit.returnPressed.connect(self._start)
+
+            # One-click quick tasks: click = fill + start.
+            self.quick_buttons = []
+            for label, goal in QUICK_TASKS:
+                btn = QPushButton(label)
+                btn.setObjectName("quick")
+                btn.setToolTip(f"一键开始：{goal}")
+                btn.clicked.connect(
+                    lambda _checked=False, g=goal: self._quick_start(g))
+                self.quick_buttons.append(btn)
 
             self.model_combo = QComboBox()
             self.model_combo.setEditable(True)
@@ -600,8 +629,9 @@ if QT_AVAILABLE:
             self.steps_spin.setRange(1, 500)
             self.steps_spin.setValue(50)
 
-            self.start_btn = QPushButton("▶ 开始")
+            self.start_btn = QPushButton("▶ 一键开始")
             self.start_btn.setObjectName("start")
+            self.start_btn.setMinimumHeight(44)
             self.start_btn.clicked.connect(self._start)
             self.stop_btn = QPushButton("⏹ 停止")
             self.stop_btn.setEnabled(False)
@@ -691,8 +721,13 @@ if QT_AVAILABLE:
             form.setContentsMargins(20, 16, 20, 16)
             form.setSpacing(10)
             form.addLayout(header)
-            form.addWidget(QLabel("目标"))
+            form.addWidget(QLabel("想让我做什么？点快捷任务直接开始，或自己输入："))
             form.addWidget(self.goal_edit)
+            for i in range(0, len(self.quick_buttons), 3):
+                row = QHBoxLayout()
+                for btn in self.quick_buttons[i:i + 3]:
+                    row.addWidget(btn, 1)
+                form.addLayout(row)
             row = QHBoxLayout()
             row.addWidget(QLabel("模型"))
             row.addWidget(self.model_combo, 1)
@@ -832,7 +867,8 @@ if QT_AVAILABLE:
             self.dock_buttons["models"].setEnabled(not running)
             for widget in (self.goal_edit, self.model_combo,
                            self.refresh_btn, self.confirm_combo,
-                           self.dry_run_check, self.steps_spin):
+                           self.dry_run_check, self.steps_spin,
+                           *self.quick_buttons):
                 widget.setEnabled(not running)
             self.paw_badge.pulsing = running
             self.paw_cursor.speed = 2.6 if running else 1.0
@@ -870,6 +906,13 @@ if QT_AVAILABLE:
             self.dock_buttons["models"].setEnabled(True)
             self.status_label.setText("读不到 Ollama，先确认它在运行。")
             self._log(f"❌ {message}")
+
+        def _quick_start(self, goal: str) -> None:
+            """One click: fill the goal box and start right away."""
+            if self._running:
+                return
+            self.goal_edit.setText(goal)
+            self._start()
 
         def _start(self) -> None:
             if self.worker is not None and self.worker.isRunning():

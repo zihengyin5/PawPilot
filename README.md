@@ -61,6 +61,12 @@ input, model picker (populated from your Ollama), confirmation-mode and
 dry-run options, start/stop buttons, a live log, and a confirmation dialog
 before every risky action, driving the exact same agent loop as the CLI.
 
+**Easiest (Windows): double-click `PawPilot.bat`** — it installs
+dependencies on first run, then opens the GUI with no terminal. Inside,
+six one-click quick-task buttons （记事本写字 / 计算器 / 浏览器搜索 /
+文件管理 / 画图 / 系统设置） fill the goal and start immediately, or type
+a goal in Chinese/English and press Enter / "▶ 一键开始".
+
 ```bash
 pip install -r requirements-gui.txt
 python -m pawpilot --gui        # or: pawpilot-gui / python pawpilot_gui.py

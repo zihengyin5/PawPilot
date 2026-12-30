@@ -10,8 +10,9 @@ from pawpilot.agent import Agent, AgentResult
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
 from pawpilot.gui import (
-    QT_AVAILABLE, ConfirmGate, TypingCycle, build_gui_config, cpu_percent,
-    format_overlay, format_result, parse_nvidia_smi, validate_goal,
+    GOAL_EXAMPLES, QT_AVAILABLE, QUICK_TASKS, ConfirmGate, TypingCycle,
+    build_gui_config, cpu_percent, format_overlay, format_result,
+    parse_nvidia_smi, validate_goal,
 )
 from pawpilot.planner import parse_step
 from pawpilot.screen import Screenshot
@@ -239,6 +240,50 @@ class TestQtDemoStyle(unittest.TestCase):
         self.assertTrue(win.status_pill.text().endswith("."))
         win._set_running(False)
         self.assertIn("Ready", win.status_pill.text())
+        win.close()
+
+
+class TestQuickTasks(unittest.TestCase):
+    def test_quick_tasks_are_chinese_and_unique(self):
+        self.assertGreaterEqual(len(QUICK_TASKS), 4)
+        goals = [goal for _label, goal in QUICK_TASKS]
+        self.assertEqual(len(goals), len(set(goals)))
+        for label, goal in QUICK_TASKS:
+            self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in label))
+            self.assertTrue(goal.startswith("打开"))
+        # Chinese examples lead the placeholder rotation.
+        self.assertTrue(GOAL_EXAMPLES[0].startswith("打开"))
+
+    def test_launcher_bat_double_click(self):
+        import pathlib
+        bat = pathlib.Path(__file__).resolve().parent.parent / "PawPilot.bat"
+        text = bat.read_text(encoding="utf-8")
+        self.assertIn("pawpilot_gui.py", text)
+        self.assertIn("requirements-gui.txt", text)  # first-run install
+        self.assertIn("%~dp0", text)                 # runs from anywhere
+
+
+@unittest.skipUnless(QT_AVAILABLE, "PySide6 not installed")
+class TestQtQuickStart(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_quick_button_fills_goal_and_starts(self):
+        from unittest.mock import patch
+        from pawpilot.gui import MainWindow
+        win = MainWindow()
+        self.assertEqual(len(win.quick_buttons), len(QUICK_TASKS))
+        self.assertIn("一键开始", win.start_btn.text())
+        with patch.object(win, "_start") as start:
+            win.quick_buttons[0].click()
+        self.assertEqual(win.goal_edit.text(), QUICK_TASKS[0][1])
+        start.assert_called_once()
+        win._set_running(True)
+        self.assertFalse(any(b.isEnabled() for b in win.quick_buttons))
+        win._set_running(False)
+        self.assertTrue(all(b.isEnabled() for b in win.quick_buttons))
         win.close()
 
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 — 2026-12-31
+
+- Easier to use: six one-click quick-task buttons （记事本写字 / 计算器 /
+  浏览器搜索 / 文件管理 / 画图 / 系统设置） — clicking one fills the goal
+  and starts immediately; bigger "▶ 一键开始" button and goal box;
+  Chinese-first examples in the placeholder rotation.
+- `PawPilot.bat`: double-click launcher for Windows — finds Python,
+  installs dependencies on first run only, then opens the GUI with no
+  console window. Put a shortcut/copy on the desktop and never type
+  `python -m pawpilot --gui` again.
+- 64 tests (3 new: quick-task definitions, launcher script, offscreen
+  Qt quick-button fill-and-start wiring).
+
 ## 0.5.0 — 2026-12-31
 
 - GUI redesigned after the demo video: deep navy-purple gradient
