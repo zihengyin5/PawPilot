@@ -18,7 +18,7 @@ EXIT_OK, EXIT_ERROR, EXIT_STOPPED = 0, 1, 2
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pawpilot",
-        description="🐾 PawPilot — a local AI agent that drives your computer. "
+        description="PawPilot — a local AI agent that drives your computer. "
                     "Screenshots never leave your machine.",
     )
     p.add_argument("goal", nargs="*", help='what to do, e.g. "open notepad and write hello"')
@@ -91,7 +91,7 @@ def main(argv=None) -> int:
     try:
         cfg = config_from_args(args)
     except ValueError as e:
-        print(f"❌ {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         return EXIT_ERROR
 
     client = OllamaClient(cfg.ollama_url, timeout=cfg.timeout)
@@ -102,18 +102,18 @@ def main(argv=None) -> int:
             return EXIT_OK
         installed = client.check(cfg.model)
     except OllamaError as e:
-        print(f"❌ {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         return EXIT_ERROR
 
-    print(f"🐾 PawPilot {__version__} | model {cfg.model} | Ollama {cfg.ollama_url} "
+    print(f"PawPilot {__version__} | model {cfg.model} | Ollama {cfg.ollama_url} "
           f"({len(installed)} model(s) installed)")
     if args.check:
-        print("✅ Ollama is running and the model is ready.")
+        print("Ollama is running and the model is ready.")
         return EXIT_OK
 
     goal = " ".join(args.goal).strip() or input("Goal: ").strip()
     if not goal:
-        print("❌ No goal given.", file=sys.stderr)
+        print("No goal given.", file=sys.stderr)
         return EXIT_ERROR
     if cfg.dry_run:
         print("🧪 Dry-run: actions will be printed, not executed.")
@@ -130,7 +130,7 @@ def main(argv=None) -> int:
     try:
         result = agent.run(goal)
     except RuntimeError as e:  # e.g. screen capture unavailable
-        print(f"❌ {e}", file=sys.stderr)
+        print(f"Error: {e}", file=sys.stderr)
         return EXIT_ERROR
     return EXIT_OK if result.status == "done" else EXIT_STOPPED
 

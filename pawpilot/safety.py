@@ -34,7 +34,7 @@ def confirm(action: Action, mode: str = "risky", input_fn=input) -> bool:
     if not needs_confirmation(action, mode):
         return True
     try:
-        ans = input_fn(f"🐾 PawPilot wants to {action.describe()}. Allow? [y/N] ")
+        ans = input_fn(f"PawPilot wants to {action.describe()}. Allow? [y/N] ")
     except (EOFError, KeyboardInterrupt):
         return False
     return ans.strip().lower() in ("y", "yes")
@@ -43,7 +43,7 @@ def confirm(action: Action, mode: str = "risky", input_fn=input) -> bool:
 def countdown(seconds: float, sleep_fn=time.sleep, print_fn=print) -> None:
     if seconds <= 0:
         return
-    print_fn(f"🐾 Starting in {seconds:g}s — Ctrl+C to abort, "
+    print_fn(f"Starting in {seconds:g}s — Ctrl+C to abort, "
              "slam mouse to a corner for emergency stop.")
     try:
         sleep_fn(seconds)

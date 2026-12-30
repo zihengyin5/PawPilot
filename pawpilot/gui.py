@@ -1,39 +1,20 @@
-"""PySide6 GUI client, styled after the PawPilot demo video.
+"""PySide6 GUI client — clean, professional, no decoration.
 
-Look & flow (demo: dark navy-purple desktop, left dock, central window,
-mint paw cursor, GPU/VRAM/CPU overlay, "Thinking locally..." status,
-typing text):
+A plain window over :class:`~pawpilot.agent.Agent`: goal input, one-click
+quick tasks, model picker, confirmation options, start/stop, a live log,
+a compact GPU/VRAM/CPU readout (real numbers, ``--`` when unavailable),
+and a confirmation dialog (default: refuse) before risky actions. The
+agent runs in a worker thread; stop takes effect at the next step
+boundary. Screenshots are processed locally and never uploaded.
 
-- deep navy-purple gradient "desktop" with a left dock (paw logo that
-  pulses while the agent thinks, shortcuts for goal / run / stop /
-  models / log);
-- a central rounded window card holding the goal input (its placeholder
-  types itself through examples), model picker, options, start/stop,
-  a typewriter activity line and the live log;
-- a mint paw cursor that floats around the card with a sparkle trail
-  (faster while running) — purely decorative, click-through;
-- a top-right overlay with *real* GPU / VRAM / CPU numbers
-  (``nvidia-smi`` + OS CPU counters; ``--`` when unavailable, never
-  invented);
-- a status pill: "Ready — local only" -> "Thinking locally..." with
-  animated dots while a run is in flight.
-
-Functionally it is the same thin shell over
-:class:`~pawpilot.agent.Agent` as before: the agent runs in a worker
-thread, its ``print_fn`` becomes log lines, its ``confirm_fn`` blocks
-the worker until the user answers the confirmation dialog on the main
-thread, and stop takes effect at the next step boundary.
-
-Pure helpers (config building, confirm gate, stats parsing, the typing
-cycle) do not need Qt, so they are unit-tested headless. Qt classes are
-only defined when PySide6 is installed::
+Pure helpers (config building, confirm gate, stats parsing) do not need
+Qt, so they are unit-tested headless::
 
     pip install -r requirements-gui.txt
     python -m pawpilot --gui        # or: pawpilot-gui
 """
 from __future__ import annotations
 
-import math
 import subprocess
 import sys
 import threading
@@ -48,8 +29,7 @@ from .safety import needs_confirmation
 from .screen import capture
 
 try:  # Qt is optional: the CLI must keep working without it.
-    from PySide6.QtCore import QObject, QPointF, QRectF, QThread, QTimer, Qt, Signal
-    from PySide6.QtGui import QColor, QPainter, QPen
+    from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
         QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -59,7 +39,6 @@ try:  # Qt is optional: the CLI must keep working without it.
 except ImportError:  # pragma: no cover - exercised only without PySide6
     QT_AVAILABLE = False
 
-# (mode, label) pairs for the confirmation-mode picker, safest first.
 CONFIRM_MODE_OPTIONS = (
     ("risky", "危险动作先确认（推荐）"),
     ("always", "每一步都确认"),
@@ -67,27 +46,13 @@ CONFIRM_MODE_OPTIONS = (
 )
 
 STATUS_LABELS = {
-    "done": "✅ 完成",
-    "stopped_by_user": "⛔ 已拒绝该动作，停止",
-    "emergency_stop": "🛑 已停止",
-    "max_steps": "⏹️ 达到最大步数",
-    "planner_failed": "⚠️ 模型输出无法解析",
-    "stuck": "🚫 卡住了，已停止乱点",
-    "error": "❌ 出错",
-}
-
-# Demo palette: deep navy-purple desktop, mint paw, violet accents.
-COLORS = {
-    "bg_deep": "#0b1026",
-    "bg_mid": "#1b1035",
-    "bg_violet": "#2a1450",
-    "card": "rgba(22, 26, 52, 235)",
-    "dock": "rgba(16, 18, 40, 220)",
-    "border": "#3b2d6b",
-    "mint": "#5eead4",
-    "violet": "#8b5cf6",
-    "text": "#e6e9ff",
-    "muted": "#9aa3c7",
+    "done": "完成",
+    "stopped_by_user": "已拒绝该动作，停止",
+    "emergency_stop": "已停止",
+    "max_steps": "达到最大步数",
+    "planner_failed": "模型输出无法解析",
+    "stuck": "卡住了，已停止",
+    "error": "出错",
 }
 
 GOAL_EXAMPLES = (
@@ -98,15 +63,15 @@ GOAL_EXAMPLES = (
     "open notepad and type hello pawpilot",
 )
 
-# One-click common tasks: (button label, goal). Clicking a button fills
-# the goal box and starts immediately — no typing, no second click.
+# One-click common tasks: (button label, goal). Clicking fills the goal
+# box and starts immediately.
 QUICK_TASKS = (
-    ("📝 记事本写字", "打开记事本，写一句 hello pawpilot"),
-    ("🧮 计算器", "打开计算器，算 128 × 46"),
-    ("🌐 浏览器搜索", "打开浏览器，搜索本地 AI"),
-    ("📁 文件管理", "打开文件资源管理器"),
-    ("🎨 画图", "打开画图"),
-    ("⚙️ 系统设置", "打开设置"),
+    ("记事本写字", "打开记事本，写一句 hello pawpilot"),
+    ("计算器", "打开计算器，算 128 × 46"),
+    ("浏览器搜索", "打开浏览器，搜索本地 AI"),
+    ("文件管理", "打开文件资源管理器"),
+    ("画图", "打开画图"),
+    ("系统设置", "打开设置"),
 )
 
 
@@ -137,48 +102,6 @@ def format_result(result: AgentResult) -> str:
     if result.message and result.status != "done":
         text += f"：{result.message}"
     return text
-
-
-class TypingCycle:
-    """Typewriter over example strings: type, hold, delete, next.
-
-    One :meth:`step` per timer tick; deterministic so it is testable
-    without Qt. ``hold``/``gap`` are in ticks.
-    """
-
-    def __init__(self, examples=GOAL_EXAMPLES, hold: int = 22, gap: int = 6):
-        self.examples = tuple(examples) or ("",)
-        self.hold = hold
-        self.gap = gap
-        self._index = 0
-        self._chars = 0
-        self._phase = "typing"  # typing -> holding -> deleting -> gap
-        self._wait = 0
-
-    @property
-    def text(self) -> str:
-        return self.examples[self._index][:self._chars]
-
-    def step(self) -> str:
-        current = self.examples[self._index]
-        if self._phase == "typing":
-            self._chars += 1
-            if self._chars >= len(current):
-                self._phase, self._wait = "holding", self.hold
-        elif self._phase == "holding":
-            self._wait -= 1
-            if self._wait <= 0:
-                self._phase = "deleting"
-        elif self._phase == "deleting":
-            self._chars = max(0, self._chars - 2)
-            if self._chars == 0:
-                self._phase, self._wait = "gap", self.gap
-        else:  # gap
-            self._wait -= 1
-            if self._wait <= 0:
-                self._index = (self._index + 1) % len(self.examples)
-                self._phase = "typing"
-        return self.text
 
 
 # -- real system stats for the overlay (never invented) -------------------
@@ -276,6 +199,7 @@ def format_overlay(stats: dict) -> dict:
             "cpu": f"CPU {pct(stats.get('cpu'))}"}
 
 
+
 class ConfirmGate:
     """Thread-safe bridge between the agent worker and a confirm dialog.
 
@@ -325,163 +249,8 @@ class ConfirmGate:
         self.stop_event.wait(max(0.0, seconds))
 
 
+
 if QT_AVAILABLE:
-
-    _STYLE = """
-    QMainWindow, QWidget#desktop {
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-            stop:0 #0b1026, stop:0.55 #1b1035, stop:1 #2a1450);
-        color: #e6e9ff;
-        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-        font-size: 13px;
-    }
-    QFrame#dock {
-        background: rgba(16, 18, 40, 220);
-        border: 1px solid #3b2d6b; border-radius: 18px;
-    }
-    QFrame#card, QFrame#overlay {
-        background: rgba(22, 26, 52, 235);
-        border: 1px solid #3b2d6b; border-radius: 18px;
-    }
-    QLabel { color: #e6e9ff; background: transparent; }
-    QLabel#muted, QLabel#activity { color: #9aa3c7; }
-    QLabel#pill {
-        background: rgba(94, 234, 212, 28); color: #5eead4;
-        border: 1px solid rgba(94, 234, 212, 120);
-        border-radius: 11px; padding: 3px 12px; font-weight: 600;
-    }
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
-        background: rgba(11, 16, 38, 200); color: #e6e9ff;
-        border: 1px solid #3b2d6b; border-radius: 10px; padding: 6px 10px;
-        selection-background-color: #8b5cf6;
-    }
-    QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-        border: 1px solid #5eead4;
-    }
-    QComboBox QAbstractItemView {
-        background: #141a38; color: #e6e9ff;
-        selection-background-color: #8b5cf6;
-    }
-    QPushButton {
-        background: rgba(59, 45, 107, 160); color: #e6e9ff;
-        border: 1px solid #3b2d6b; border-radius: 10px; padding: 7px 14px;
-    }
-    QPushButton:hover { border: 1px solid #5eead4; }
-    QPushButton:disabled { color: #5b6285; }
-    QPushButton#start {
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 #0d9488, stop:1 #8b5cf6);
-        color: white; font-weight: 700; border: none;
-    }
-    QPushButton#start:disabled {
-        background: rgba(59, 45, 107, 120); color: #5b6285;
-    }
-    QPushButton#quick {
-        background: rgba(94, 234, 212, 26); border: 1px solid rgba(94, 234, 212, 90);
-        border-radius: 12px; padding: 10px 6px; font-size: 13px; font-weight: 600;
-    }
-    QPushButton#quick:hover { background: rgba(94, 234, 212, 55); }
-    QPushButton#quick:disabled { color: #5b6285; border-color: #3b2d6b; }
-    QPushButton#dockbtn {
-        background: rgba(59, 45, 107, 90); border-radius: 14px;
-        font-size: 17px; padding: 8px 0;
-    }
-    QCheckBox { color: #c9cffb; background: transparent; spacing: 6px; }
-    QProgressBar {
-        background: rgba(11, 16, 38, 200); border: none;
-        border-radius: 4px; height: 7px; text-align: center;
-    }
-    QProgressBar::chunk {
-        background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-            stop:0 #5eead4, stop:1 #8b5cf6);
-        border-radius: 4px;
-    }
-    """
-
-    def _draw_paw(painter: QPainter, center: QPointF, size: float,
-                  color: QColor) -> None:
-        """Mint paw: one pad + four toes, soft glow underneath."""
-        painter.setPen(Qt.PenStyle.NoPen)
-        glow = QColor(color)
-        glow.setAlpha(60)
-        painter.setBrush(glow)
-        painter.drawEllipse(center, size * 0.95, size * 0.95)
-        painter.setBrush(color)
-        painter.drawEllipse(QPointF(center.x(), center.y() + size * 0.22),
-                            size * 0.52, size * 0.42)  # main pad
-        for dx, dy, r in ((-0.62, -0.28, 0.20), (-0.22, -0.52, 0.23),
-                          (0.22, -0.52, 0.23), (0.62, -0.28, 0.20)):
-            painter.drawEllipse(
-                QPointF(center.x() + dx * size, center.y() + dy * size),
-                r * size, r * size * 1.25)
-
-    class PawBadge(QWidget):
-        """Dock logo: mint paw that pulses while the agent thinks."""
-
-        def __init__(self, parent=None):
-            super().__init__(parent)
-            self.setFixedSize(52, 52)
-            self._phase = 0.0
-            self.pulsing = False
-            timer = QTimer(self)
-            timer.timeout.connect(self._tick)
-            timer.start(50)
-
-        def _tick(self) -> None:
-            self._phase += 0.35 if self.pulsing else 0.08
-            self.update()
-
-        def paintEvent(self, _event) -> None:  # noqa: N802
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            scale = 1.0 + 0.10 * math.sin(self._phase)
-            _draw_paw(painter, QPointF(26, 26), 17 * scale,
-                      QColor(COLORS["mint"]))
-
-    class PawCursor(QWidget):
-        """Decorative paw cursor floating over the card (click-through),
-        with a fading sparkle trail — the demo's mint paw."""
-
-        def __init__(self, parent=None):
-            super().__init__(parent)
-            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-            self._t = 0.0
-            self.speed = 1.0
-            self._trail: list[tuple[QPointF, float]] = []
-            timer = QTimer(self)
-            timer.timeout.connect(self._tick)
-            timer.start(33)
-
-        def _pos(self) -> QPointF:
-            w, h = max(self.width(), 1), max(self.height(), 1)
-            x = w * (0.64 + 0.20 * math.sin(self._t * 0.7))
-            y = h * (0.55 + 0.34 * math.sin(self._t * 1.13 + 1.2))
-            return QPointF(x, y)
-
-        def _tick(self) -> None:
-            self._t += 0.016 * self.speed
-            self._trail.append((self._pos(), 1.0))
-            self._trail = [(p, a - 0.06) for p, a in self._trail[-14:]
-                           if a > 0.06]
-            self.update()
-
-        def paintEvent(self, _event) -> None:  # noqa: N802
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            mint = QColor(COLORS["mint"])
-            for point, alpha in self._trail:  # sparkles
-                sparkle = QColor(mint)
-                sparkle.setAlpha(int(120 * alpha))
-                painter.setPen(QPen(sparkle, 1.4))
-                r = 4.5 * alpha
-                painter.drawLine(QPointF(point.x() - r, point.y()),
-                                 QPointF(point.x() + r, point.y()))
-                painter.drawLine(QPointF(point.x(), point.y() - r),
-                                 QPointF(point.x(), point.y() + r))
-            scale = 1.0 + 0.08 * math.sin(self._t * 4)
-            _draw_paw(painter, self._pos(), 15 * scale, mint)
-
     class AgentWorker(QThread):
         """Runs one Agent goal off the UI thread."""
 
@@ -508,17 +277,17 @@ if QT_AVAILABLE:
             try:
                 installed = client.check(cfg.model)
             except OllamaError as e:
-                self.log.emit(f"❌ {e}")
+                self.log.emit(f"错误：{e}")
                 self.finished_result.emit(
                     AgentResult("error", 0, [], str(e)))
                 return
             self.log.emit(
-                f"🐾 PawPilot {__version__} | model {cfg.model} | "
+                f"PawPilot {__version__} | model {cfg.model} | "
                 f"Ollama {cfg.ollama_url} ({len(installed)} model(s) installed)")
             if cfg.dry_run:
-                self.log.emit("🧪 Dry-run：只规划不操作鼠标键盘。")
+                self.log.emit("Dry-run：只规划不操作鼠标键盘。")
             elif cfg.confirm_mode == "never":
-                self.log.emit("⚠️ 不确认模式：动作直接执行，"
+                self.log.emit("注意：不确认模式，动作直接执行，"
                               "把鼠标甩到屏幕角落可急停。")
             agent = Agent(
                 cfg,
@@ -533,7 +302,7 @@ if QT_AVAILABLE:
             try:
                 result = agent.run(self.goal)
             except Exception as e:  # capture unavailable, executor failure...
-                self.log.emit(f"❌ {e}")
+                self.log.emit(f"错误：{e}")
                 result = AgentResult("error", 0, [], str(e))
             self.finished_result.emit(result)
 
@@ -581,12 +350,57 @@ if QT_AVAILABLE:
             finally:
                 self._busy = False
 
+
+    _STYLE = """
+    QMainWindow, QWidget#root {
+        background: #f4f5f7; color: #1f2430;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+    }
+    QFrame#card {
+        background: #ffffff; border: 1px solid #dde1e8; border-radius: 8px;
+    }
+    QLabel { color: #1f2430; background: transparent; }
+    QLabel#muted { color: #6b7280; }
+    QLabel#title { font-size: 18px; font-weight: 700; }
+    QLabel#pill {
+        background: #eef2ff; color: #334155;
+        border: 1px solid #c7d2fe; border-radius: 10px;
+        padding: 3px 10px; font-weight: 600;
+    }
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
+        background: #ffffff; color: #1f2430;
+        border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px;
+        selection-background-color: #2563eb;
+    }
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+        border: 1px solid #2563eb;
+    }
+    QPlainTextEdit { background: #fafbfc; font-family: Consolas, monospace; }
+    QPushButton {
+        background: #ffffff; color: #1f2430;
+        border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 14px;
+    }
+    QPushButton:hover { border-color: #2563eb; color: #2563eb; }
+    QPushButton:disabled { color: #9ca3af; border-color: #e5e7eb; }
+    QPushButton#start {
+        background: #2563eb; color: #ffffff; font-weight: 700; border: none;
+    }
+    QPushButton#start:hover { background: #1d4ed8; color: #ffffff; }
+    QPushButton#start:disabled { background: #bfdbfe; color: #ffffff; }
+    QCheckBox { color: #374151; background: transparent; spacing: 6px; }
+    QProgressBar {
+        background: #e5e7eb; border: none; border-radius: 3px; height: 6px;
+    }
+    QProgressBar::chunk { background: #2563eb; border-radius: 3px; }
+    """
+
     class MainWindow(QMainWindow):
         def __init__(self):
             super().__init__()
-            self.setWindowTitle(f"🐾 PawPilot {__version__}")
-            self.resize(980, 640)
-            self.setMinimumSize(820, 540)
+            self.setWindowTitle(f"PawPilot {__version__}")
+            self.resize(880, 600)
+            self.setMinimumSize(720, 500)
             self.setStyleSheet(_STYLE)
             self.worker: AgentWorker | None = None
             self._loader: _ModelLoader | None = None
@@ -594,18 +408,15 @@ if QT_AVAILABLE:
             self._running = False
             base = Config.from_env()
 
-            # -- controls (same as before, restyled) ----------------------
             self.goal_edit = QLineEdit()
             self.goal_edit.setPlaceholderText(
-                "输入中文目标，例如：打开记事本，写一句 hello（回车开始）")
-            self.goal_edit.setMinimumHeight(40)
+                "输入目标，例如：打开记事本，写一句 hello（回车开始）")
+            self.goal_edit.setMinimumHeight(38)
             self.goal_edit.returnPressed.connect(self._start)
 
-            # One-click quick tasks: click = fill + start.
             self.quick_buttons = []
             for label, goal in QUICK_TASKS:
                 btn = QPushButton(label)
-                btn.setObjectName("quick")
                 btn.setToolTip(f"一键开始：{goal}")
                 btn.clicked.connect(
                     lambda _checked=False, g=goal: self._quick_start(g))
@@ -629,54 +440,23 @@ if QT_AVAILABLE:
             self.steps_spin.setRange(1, 500)
             self.steps_spin.setValue(50)
 
-            self.start_btn = QPushButton("▶ 一键开始")
+            self.start_btn = QPushButton("开始")
             self.start_btn.setObjectName("start")
-            self.start_btn.setMinimumHeight(44)
+            self.start_btn.setMinimumHeight(40)
             self.start_btn.clicked.connect(self._start)
-            self.stop_btn = QPushButton("⏹ 停止")
+            self.stop_btn = QPushButton("停止")
             self.stop_btn.setEnabled(False)
             self.stop_btn.clicked.connect(self._stop)
 
             self.status_label = QLabel("就绪。截图只在本机处理，不上传。")
             self.status_label.setObjectName("muted")
-            self.activity_label = QLabel("🐾 Screenshots never leave your PC.")
-            self.activity_label.setObjectName("activity")
             self.log_view = QPlainTextEdit()
             self.log_view.setReadOnly(True)
-            self.log_view.setPlaceholderText("日志…")
-
-            self.status_pill = QLabel("● Ready — local only")
+            self.log_view.setPlaceholderText("日志")
+            self.status_pill = QLabel("就绪 · 本地运行")
             self.status_pill.setObjectName("pill")
 
-            # -- left dock -------------------------------------------------
-            self.paw_badge = PawBadge()
-            dock_layout = QVBoxLayout()
-            dock_layout.setContentsMargins(10, 14, 10, 14)
-            dock_layout.setSpacing(10)
-            dock_layout.addWidget(self.paw_badge,
-                                  alignment=Qt.AlignmentFlag.AlignHCenter)
-            self.dock_buttons = {}
-            for key, icon, tip, slot in (
-                    ("goal", "🎯", "输入目标", self._focus_goal),
-                    ("run", "▶", "开始", self._start),
-                    ("stop", "⏹", "停止", self._stop),
-                    ("models", "⟳", "刷新模型", self._refresh_models),
-                    ("log", "📋", "日志", self._focus_log)):
-                btn = QPushButton(icon)
-                btn.setObjectName("dockbtn")
-                btn.setToolTip(tip)
-                btn.clicked.connect(slot)
-                dock_layout.addWidget(btn)
-                self.dock_buttons[key] = btn
-            self.dock_buttons["stop"].setEnabled(False)
-            dock_layout.addStretch(1)
-            dock = QFrame()
-            dock.setObjectName("dock")
-            dock.setFixedWidth(76)
-            dock.setLayout(dock_layout)
-            self.dock = dock
-
-            # -- GPU/VRAM/CPU overlay (top-right, real numbers) -----------
+            # Compact system readout (real numbers, -- when unavailable).
             self.gpu_label = QLabel("GPU --")
             self.vram_label = QLabel("VRAM --")
             self.cpu_label = QLabel("CPU --")
@@ -687,41 +467,35 @@ if QT_AVAILABLE:
                 bar.setRange(0, 100)
                 bar.setValue(0)
                 bar.setTextVisible(False)
-            overlay_layout = QVBoxLayout()
-            overlay_layout.setContentsMargins(14, 10, 14, 10)
-            overlay_layout.setSpacing(4)
-            for label, bar in ((self.gpu_label, self.gpu_bar),
-                               (self.vram_label, self.vram_bar),
-                               (self.cpu_label, self.cpu_bar)):
-                overlay_layout.addWidget(label)
-                overlay_layout.addWidget(bar)
-            overlay = QFrame()
-            overlay.setObjectName("overlay")
-            overlay.setFixedWidth(216)
-            overlay.setLayout(overlay_layout)
-            self.overlay = overlay
+                bar.setFixedWidth(90)
 
-            # -- central window card ---------------------------------------
-            title = QLabel(f"🐾 PawPilot {__version__}")
-            title.setStyleSheet("font-size:17px; font-weight:700;")
-            subtitle = QLabel("Local AI controls your desktop.")
+            title = QLabel(f"PawPilot {__version__}")
+            title.setObjectName("title")
+            subtitle = QLabel("本地 AI 桌面助手")
             subtitle.setObjectName("muted")
-            dots = QLabel('<span style="color:#f87171">●</span> '
-                          '<span style="color:#fbbf24">●</span> '
-                          '<span style="color:#5eead4">●</span>')
             header = QHBoxLayout()
-            header.addWidget(dots)
-            header.addSpacing(8)
             header.addWidget(title)
+            header.addSpacing(10)
             header.addWidget(subtitle)
             header.addStretch(1)
             header.addWidget(self.status_pill)
+
+            stats = QHBoxLayout()
+            stats.setSpacing(8)
+            for label, bar in ((self.gpu_label, self.gpu_bar),
+                               (self.vram_label, self.vram_bar),
+                               (self.cpu_label, self.cpu_bar)):
+                stats.addWidget(label)
+                stats.addWidget(bar)
+                stats.addSpacing(10)
+            stats.addStretch(1)
 
             form = QVBoxLayout()
             form.setContentsMargins(20, 16, 20, 16)
             form.setSpacing(10)
             form.addLayout(header)
-            form.addWidget(QLabel("想让我做什么？点快捷任务直接开始，或自己输入："))
+            form.addLayout(stats)
+            form.addWidget(QLabel("目标"))
             form.addWidget(self.goal_edit)
             for i in range(0, len(self.quick_buttons), 3):
                 row = QHBoxLayout()
@@ -748,7 +522,6 @@ if QT_AVAILABLE:
             row.addWidget(self.start_btn, 1)
             row.addWidget(self.stop_btn, 1)
             form.addLayout(row)
-            form.addWidget(self.activity_label)
             form.addWidget(self.status_label)
             form.addWidget(self.log_view, 1)
             card = QFrame()
@@ -756,45 +529,13 @@ if QT_AVAILABLE:
             card.setLayout(form)
             self.card = card
 
-            right = QVBoxLayout()
-            right.setSpacing(12)
-            top = QHBoxLayout()
-            top.addStretch(1)
-            top.addWidget(overlay)
-            right.addLayout(top)
-            right.addWidget(card, 1)
-
-            root_layout = QHBoxLayout()
+            root_layout = QVBoxLayout()
             root_layout.setContentsMargins(16, 16, 16, 16)
-            root_layout.setSpacing(14)
-            root_layout.addWidget(dock)
-            root_layout.addLayout(right, 1)
+            root_layout.addWidget(card, 1)
             container = QWidget()
-            container.setObjectName("desktop")
+            container.setObjectName("root")
             container.setLayout(root_layout)
             self.setCentralWidget(container)
-
-            # Mint paw cursor floating over everything (click-through).
-            self.paw_cursor = PawCursor(container)
-            self.paw_cursor.setGeometry(container.rect())
-            self.paw_cursor.raise_()
-
-            # -- animation timers ------------------------------------------
-            self._typing = TypingCycle()
-            self._typing_timer = QTimer(self)
-            self._typing_timer.timeout.connect(self._tick_placeholder)
-            self._typing_timer.start(65)
-
-            self._activity_target = ""
-            self._activity_shown = 0
-            self._activity_timer = QTimer(self)
-            self._activity_timer.timeout.connect(self._tick_activity)
-            self._activity_timer.start(18)
-
-            self._dots = 0
-            self._dots_timer = QTimer(self)
-            self._dots_timer.timeout.connect(self._tick_dots)
-            self._dots_timer.start(420)
 
             self._stats = _StatsPoller()
             self._stats.sampled.connect(self._on_stats)
@@ -802,38 +543,6 @@ if QT_AVAILABLE:
             self._stats_timer.timeout.connect(self._stats.poll)
             self._stats_timer.start(2000)
             self._stats.poll()
-
-        # -- layout / animation -------------------------------------------
-        def resizeEvent(self, event) -> None:  # noqa: N802
-            super().resizeEvent(event)
-            container = self.centralWidget()
-            if container is not None and hasattr(self, "paw_cursor"):
-                self.paw_cursor.setGeometry(container.rect())
-                self.paw_cursor.raise_()
-
-        def _tick_placeholder(self) -> None:
-            if self._running or self.goal_edit.text():
-                return
-            self.goal_edit.setPlaceholderText(
-                "目标，例如：" + self._typing.step() + "▌")
-
-        def _tick_activity(self) -> None:
-            if self._activity_shown < len(self._activity_target):
-                self._activity_shown += 2
-                self.activity_label.setText(
-                    self._activity_target[:self._activity_shown] + "▌")
-            elif self._activity_target:
-                self.activity_label.setText(self._activity_target)
-
-        def _tick_dots(self) -> None:
-            if self._running:
-                self._dots = (self._dots + 1) % 4
-                self.status_pill.setText(
-                    "🐾 Thinking locally" + "." * self._dots)
-
-        def _set_activity(self, text: str) -> None:
-            self._activity_target = text[:110]
-            self._activity_shown = 0
 
         def _on_stats(self, stats: dict) -> None:
             labels = format_overlay(stats)
@@ -846,42 +555,23 @@ if QT_AVAILABLE:
             self.vram_bar.setValue(
                 int(100 * used / total) if used and total else 0)
 
-        def _focus_goal(self) -> None:
-            self.goal_edit.setFocus()
-            self.goal_edit.selectAll()
-
-        def _focus_log(self) -> None:
-            self.log_view.setFocus()
-
-        # -- helpers -----------------------------------------------------
         def _log(self, text: str) -> None:
             self.log_view.appendPlainText(text)
-            self._set_activity("🐾 " + text)
 
         def _set_running(self, running: bool) -> None:
             self._running = running
             self.start_btn.setEnabled(not running)
             self.stop_btn.setEnabled(running)
-            self.dock_buttons["run"].setEnabled(not running)
-            self.dock_buttons["stop"].setEnabled(running)
-            self.dock_buttons["models"].setEnabled(not running)
             for widget in (self.goal_edit, self.model_combo,
                            self.refresh_btn, self.confirm_combo,
                            self.dry_run_check, self.steps_spin,
                            *self.quick_buttons):
                 widget.setEnabled(not running)
-            self.paw_badge.pulsing = running
-            self.paw_cursor.speed = 2.6 if running else 1.0
-            if running:
-                self._dots = 0
-                self.status_pill.setText("🐾 Thinking locally")
-            else:
-                self.status_pill.setText("● Ready — local only")
+            self.status_pill.setText(
+                "运行中 · 本地运行" if running else "就绪 · 本地运行")
 
-        # -- actions -----------------------------------------------------
         def _refresh_models(self) -> None:
             self.refresh_btn.setEnabled(False)
-            self.dock_buttons["models"].setEnabled(False)
             self.status_label.setText("正在读取 Ollama 模型列表…")
             self._loader = _ModelLoader(Config.from_env().ollama_url)
             self._loader.loaded.connect(self._on_models_loaded)
@@ -895,7 +585,6 @@ if QT_AVAILABLE:
             if current:
                 self.model_combo.setCurrentText(current)
             self.refresh_btn.setEnabled(True)
-            self.dock_buttons["models"].setEnabled(True)
             self.status_label.setText(
                 f"Ollama 里有 {len(models)} 个模型。" if models else
                 "Ollama 里还没有模型，先 ollama pull qwen2.5vl:7b")
@@ -903,12 +592,10 @@ if QT_AVAILABLE:
 
         def _on_models_failed(self, message: str) -> None:
             self.refresh_btn.setEnabled(True)
-            self.dock_buttons["models"].setEnabled(True)
             self.status_label.setText("读不到 Ollama，先确认它在运行。")
-            self._log(f"❌ {message}")
+            self._log(f"错误：{message}")
 
         def _quick_start(self, goal: str) -> None:
-            """One click: fill the goal box and start right away."""
             if self._running:
                 return
             self.goal_edit.setText(goal)
@@ -927,7 +614,7 @@ if QT_AVAILABLE:
             except ValueError as e:
                 QMessageBox.warning(self, "PawPilot", str(e))
                 return
-            self._log(f"▶ 目标：{goal}")
+            self._log(f"目标：{goal}")
             self.status_label.setText("运行中…（停止在下一步边界生效）")
             self._set_running(True)
             self.worker = AgentWorker(goal, cfg, parent=self)
@@ -942,23 +629,15 @@ if QT_AVAILABLE:
             if self.worker is not None and self.worker.isRunning():
                 self.worker.request_stop()
                 self.stop_btn.setEnabled(False)
-                self.dock_buttons["stop"].setEnabled(False)
                 self.status_label.setText(
                     "正在停止…当前模型回复返回后就停，不会再执行动作。")
-                self._log("⏹ 已请求停止。")
+                self._log("已请求停止。")
 
         def _on_confirm(self, description: str) -> None:
             box = QMessageBox(self)
-            box.setWindowTitle("🐾 PawPilot 请求确认")
+            box.setWindowTitle("PawPilot 请求确认")
             box.setIcon(QMessageBox.Icon.Question)
             box.setText(f"PawPilot 想执行：\n\n{description}\n\n允许吗？")
-            box.setStyleSheet(
-                "QMessageBox{background:#141a38;}"
-                "QLabel{color:#e6e9ff;}"
-                "QPushButton{background:rgba(59,45,107,160);color:#e6e9ff;"
-                "border:1px solid #3b2d6b;border-radius:8px;"
-                "padding:6px 16px;}"
-                "QPushButton:hover{border:1px solid #5eead4;}")
             allow = box.addButton("允许", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("拒绝并停止", QMessageBox.ButtonRole.RejectRole)
             box.setDefaultButton(box.buttons()[-1])  # default: refuse
@@ -971,9 +650,8 @@ if QT_AVAILABLE:
             self._log(format_result(result))
             self.status_label.setText(format_result(result))
             self._set_running(False)
-            self.status_pill.setText(
-                "✅ Done — local only" if result.status == "done"
-                else "● Ready — local only")
+            if result.status == "done":
+                self.status_pill.setText("完成 · 本地运行")
             self.worker = None
             if self.isMinimized():
                 self.showNormal()
@@ -991,14 +669,14 @@ if QT_AVAILABLE:
                     return
                 self._close_when_done = True
                 self.worker.request_stop()
-                event.ignore()  # _on_finished closes for real
+                event.ignore()
                 return
             event.accept()
 
 
 def main(argv=None) -> int:
     if not QT_AVAILABLE:
-        print("❌ GUI 需要 PySide6：pip install -r requirements-gui.txt",
+        print("GUI 需要 PySide6：pip install -r requirements-gui.txt",
               file=sys.stderr)
         return 1
     app = QApplication(list(argv) if argv is not None else sys.argv)

@@ -1,4 +1,4 @@
-# 🐾 PawPilot
+# PawPilot
 
 **Your computer, driven by a local AI. Nothing leaves your machine.**
 
@@ -20,13 +20,13 @@ No cloud. No API keys. No telemetry. Your screen never leaves your PC.
 Cloud computer-use agents upload screenshots of your entire desktop to someone
 else's server. PawPilot runs the brain locally:
 
-- 🧠 **Local vision model** (Ollama, default `qwen2.5vl:7b`) understands your screen
-- 📋 **One-step planner** — screenshot in, one validated JSON action out
-- 🖱️ **Mouse & keyboard control** — click / double-click / right-click / move /
+- **Local vision model** (Ollama, default `qwen2.5vl:7b`) understands your screen
+- **One-step planner** — screenshot in, one validated JSON action out
+- **Mouse & keyboard control** — click / double-click / right-click / move /
   type (incl. Chinese/Japanese via clipboard paste) / key / hotkey / scroll / wait
-- 🛡️ **Safety gate** — click/type/key/hotkey need your OK first (configurable)
-- 🛑 **Emergency stop** — Ctrl+C, slam mouse to a screen corner, or a stop file
-- 🔒 **Privacy first** — screenshots stay in RAM, never uploaded, never saved by default
+- **Safety gate** — click/type/key/hotkey need your OK first (configurable)
+- **Emergency stop** — Ctrl+C, slam mouse to a screen corner, or a stop file
+- **Privacy first** — screenshots stay in RAM, never uploaded, never saved by default
 
 ## Quick start
 
@@ -51,21 +51,18 @@ python -m pawpilot "open notepad and write hello"
 
 ## GUI client
 
-Prefer clicking to typing commands? There is a PySide6 client styled after
-the demo video — deep navy-purple desktop, left dock with a pulsing mint
-paw, central window card, a floating paw cursor with a sparkle trail, a
-live GPU / VRAM / CPU overlay (real `nvidia-smi` + CPU numbers, `--` when
-unavailable), a "Thinking locally..." status pill, and a goal box whose
-placeholder types itself. Under the paint it is the same client: goal
-input, model picker (populated from your Ollama), confirmation-mode and
-dry-run options, start/stop buttons, a live log, and a confirmation dialog
-before every risky action, driving the exact same agent loop as the CLI.
+A clean PySide6 window: goal input, six one-click quick tasks, model
+picker (populated from your Ollama), confirmation-mode and dry-run
+options, start/stop, a live log, a compact GPU/VRAM/CPU readout (real
+`nvidia-smi` + CPU numbers, `--` when unavailable), and a confirmation
+dialog before every risky action — driving the exact same agent loop
+as the CLI. No decoration; screenshots stay on your machine.
 
 **Easiest (Windows): double-click `PawPilot.bat`** — it installs
 dependencies on first run, then opens the GUI with no terminal. Inside,
 six one-click quick-task buttons （记事本写字 / 计算器 / 浏览器搜索 /
 文件管理 / 画图 / 系统设置） fill the goal and start immediately, or type
-a goal in Chinese/English and press Enter / "▶ 一键开始".
+a goal in Chinese/English and press Enter / "开始".
 
 ```bash
 pip install -r requirements-gui.txt
@@ -100,14 +97,14 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-🐾 PawPilot 0.3.1 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
-🐾 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
-🐾 [1] Notepad is not open yet; opening the Run dialog
-🐾 PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
-🐾 [2] Run dialog is open
-🐾 PawPilot wants to type 'notepad'. Allow? [y/N] y
+PawPilot 0.7.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
+[1] Notepad is not open yet; opening the Run dialog
+PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
+[2] Run dialog is open
+PawPilot wants to type 'notepad'. Allow? [y/N] y
 ...
-✅ Done
+Done
 ```
 
 ## Safety

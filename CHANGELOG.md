@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 — 2026-12-31
+
+- Removed the logo/paw decoration: no paw badge, floating paw cursor,
+  dock, gradient "desktop", traffic-light dots, typewriter animations,
+  or emoji in the GUI/CLI output. The client is now a clean, professional
+  light window — goal, quick tasks, model, options, start/stop, log,
+  and a compact real GPU/VRAM/CPU readout. Behaviour is unchanged.
+
 ## 0.6.1 — 2026-12-31
 
 - Fixed "打开设置" opening the Registry Editor instead of Settings.

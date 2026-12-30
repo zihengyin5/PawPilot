@@ -10,7 +10,7 @@ from pawpilot.agent import Agent, AgentResult
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
 from pawpilot.gui import (
-    GOAL_EXAMPLES, QT_AVAILABLE, QUICK_TASKS, ConfirmGate, TypingCycle,
+    GOAL_EXAMPLES, QT_AVAILABLE, QUICK_TASKS, ConfirmGate,
     build_gui_config, cpu_percent, format_overlay, format_result,
     parse_nvidia_smi, validate_goal,
 )
@@ -181,7 +181,7 @@ class TestQtWindow(unittest.TestCase):
         win.close()
 
 
-class TestDemoStyleHelpers(unittest.TestCase):
+class TestStatsHelpers(unittest.TestCase):
     def test_parse_nvidia_smi(self):
         stats = parse_nvidia_smi("62, 5222, 8188\n")
         self.assertEqual(stats["gpu"], 62)
@@ -204,42 +204,31 @@ class TestDemoStyleHelpers(unittest.TestCase):
         self.assertEqual(unknown, {"gpu": "GPU --", "vram": "VRAM --",
                                    "cpu": "CPU --"})
 
-    def test_typing_cycle_types_holds_deletes_next(self):
-        cycle = TypingCycle(("ab", "c"), hold=2, gap=1)
-        seen = [cycle.step() for _ in range(14)]
-        self.assertEqual(seen[:2], ["a", "ab"])       # types itself
-        self.assertIn("ab", seen[2:4])                  # holds
-        self.assertIn("", seen)                         # deletes away
-        self.assertIn("c", seen)                        # next example
-
-
 @unittest.skipUnless(QT_AVAILABLE, "PySide6 not installed")
-class TestQtDemoStyle(unittest.TestCase):
+class TestQtCleanStyle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_dock_overlay_paw_and_thinking_pill(self):
+    def test_no_logo_decoration_and_stats_and_status(self):
         from pawpilot.gui import MainWindow
         win = MainWindow()
-        self.assertEqual(set(win.dock_buttons),
-                         {"goal", "run", "stop", "models", "log"})
-        self.assertFalse(win.dock_buttons["stop"].isEnabled())
+        # No logo / paw / dock decoration.
+        self.assertFalse(hasattr(win, "paw_badge"))
+        self.assertFalse(hasattr(win, "paw_cursor"))
+        self.assertFalse(hasattr(win, "dock_buttons"))
+        self.assertNotIn("🐾", win.windowTitle())
         self.assertEqual(win.gpu_label.text(), "GPU --")
-        self.assertIn("Ready", win.status_pill.text())
+        self.assertIn("就绪", win.status_pill.text())
         win._on_stats({"gpu": 62.0, "vram_used_gb": 5.1,
                        "vram_total_gb": 8.0, "cpu": 18.0})
         self.assertEqual(win.gpu_label.text(), "GPU 62%")
         self.assertEqual(win.vram_bar.value(), 63)
         win._set_running(True)
-        self.assertIn("Thinking locally", win.status_pill.text())
-        self.assertTrue(win.paw_badge.pulsing)
-        self.assertGreater(win.paw_cursor.speed, 1.0)
-        win._tick_dots()
-        self.assertTrue(win.status_pill.text().endswith("."))
+        self.assertIn("运行中", win.status_pill.text())
         win._set_running(False)
-        self.assertIn("Ready", win.status_pill.text())
+        self.assertIn("就绪", win.status_pill.text())
         win.close()
 
 
@@ -251,7 +240,8 @@ class TestQuickTasks(unittest.TestCase):
         for label, goal in QUICK_TASKS:
             self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in label))
             self.assertTrue(goal.startswith("打开"))
-        # Chinese examples lead the placeholder rotation.
+            self.assertTrue(all(ord(ch) < 0x1F300 for ch in label))
+        # Chinese examples lead.
         self.assertTrue(GOAL_EXAMPLES[0].startswith("打开"))
 
     def test_launcher_bat_double_click(self):
@@ -275,7 +265,7 @@ class TestQtQuickStart(unittest.TestCase):
         from pawpilot.gui import MainWindow
         win = MainWindow()
         self.assertEqual(len(win.quick_buttons), len(QUICK_TASKS))
-        self.assertIn("一键开始", win.start_btn.text())
+        self.assertEqual(win.start_btn.text(), "开始")
         with patch.object(win, "_start") as start:
             win.quick_buttons[0].click()
         self.assertEqual(win.goal_edit.text(), QUICK_TASKS[0][1])

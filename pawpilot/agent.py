@@ -159,9 +159,9 @@ class Agent:
                         continue
                     failures = 0
                 if step.reason:
-                    self.print(f"🐾 [{step_no}] {step.reason}")
+                    self.print(f"[{step_no}] {step.reason}")
                 if step.done:
-                    self.print("✅ Done")
+                    self.print("Done")
                     return AgentResult("done", len(history), history, step.reason)
                 action = step.action
                 if action.type in POINT_TYPES and step.target:
