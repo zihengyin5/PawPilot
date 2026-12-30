@@ -24,6 +24,9 @@ def build_command(python: str | None = None) -> list[str]:
         "--noconfirm", "--clean",
         "--onefile", "--windowed",
         "--name", "PawPilot",
+        # Bubu exe icon; main() generates app.ico from the embedded
+        # PNG (pawpilot/icon.py) if it is not already there.
+        "--icon", os.path.join(ROOT, "app.ico"),
         "--collect-submodules", "pawpilot",
         os.path.join(ROOT, "pawpilot_gui.py"),
     ]
@@ -41,6 +44,8 @@ def main() -> int:
               "   pip install -r requirements-gui.txt pyinstaller",
               file=sys.stderr)
         return 1
+    from pawpilot.icon import ensure_app_ico
+    ensure_app_ico(ROOT)
     print("🔨 正在打包 dist/PawPilot.exe（第一次要几分钟）…")
     result = subprocess.run(build_command(), cwd=ROOT)
     if result.returncode == 0:

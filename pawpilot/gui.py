@@ -23,6 +23,7 @@ from . import __version__
 from .agent import Agent, AgentResult
 from .config import CONFIRM_MODES, Config
 from .executor import make_executor
+from .icon import icon_png_bytes
 from .ollama_client import OllamaClient, OllamaError
 from .planner import Planner
 from .safety import needs_confirmation
@@ -30,6 +31,7 @@ from .screen import capture
 
 try:  # Qt is optional: the CLI must keep working without it.
     from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
+    from PySide6.QtGui import QIcon, QPixmap
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
         QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
@@ -395,10 +397,17 @@ if QT_AVAILABLE:
     QProgressBar::chunk { background: #2563eb; border-radius: 3px; }
     """
 
+    def bubu_icon() -> QIcon:
+        """Window/taskbar icon: black-background Bubu (embedded PNG)."""
+        pixmap = QPixmap()
+        pixmap.loadFromData(icon_png_bytes(), "PNG")
+        return QIcon(pixmap)
+
     class MainWindow(QMainWindow):
         def __init__(self):
             super().__init__()
             self.setWindowTitle(f"PawPilot {__version__}")
+            self.setWindowIcon(bubu_icon())
             self.resize(880, 600)
             self.setMinimumSize(720, 500)
             self.setStyleSheet(_STYLE)
@@ -680,6 +689,7 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return 1
     app = QApplication(list(argv) if argv is not None else sys.argv)
+    app.setWindowIcon(bubu_icon())
     window = MainWindow()
     window.show()
     return app.exec()

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.1 — 2026-12-31
+
+- Bubu is now the software icon: window, taskbar, and packaged exe.
+  The 256×256 black-background PNG is embedded in `pawpilot/icon.py`
+  (base64, so no binary asset can go missing); the GUI sets it via
+  `setWindowIcon`, and `build_gui.py` generates a multi-size
+  `app.ico` from it for PyInstaller's `--icon` when needed.
+
 ## 0.7.0 — 2026-12-31
 
 - Removed the logo/paw decoration: no paw badge, floating paw cursor,

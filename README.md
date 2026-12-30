@@ -86,6 +86,12 @@ pip install -r requirements-gui.txt pyinstaller
 python build_gui.py             # -> dist\PawPilot.exe
 ```
 
+The window/taskbar/exe icon is Bubu (black background). The 256×256 PNG
+is embedded in `pawpilot/icon.py`, so it works from a checkout, an
+install, or the exe with no asset file to lose; `build_gui.py` derives
+`app.ico` from it (generated if missing) and passes it as PyInstaller's
+`--icon`.
+
 `build_gui.py` runs PyInstaller `--onefile --windowed` on `pawpilot_gui.py`.
 Build on Windows (PyInstaller does not cross-compile); the first build takes
 a few minutes. The exe bundles Python + PySide6 + PawPilot, but **not**
@@ -97,7 +103,7 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-PawPilot 0.7.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+PawPilot 0.7.1 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
 [1] Notepad is not open yet; opening the Run dialog
 PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
