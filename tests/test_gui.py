@@ -10,7 +10,8 @@ from pawpilot.agent import Agent, AgentResult
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
 from pawpilot.gui import (
-    QT_AVAILABLE, ConfirmGate, build_gui_config, format_result, validate_goal,
+    QT_AVAILABLE, ConfirmGate, TypingCycle, build_gui_config, cpu_percent,
+    format_overlay, format_result, parse_nvidia_smi, validate_goal,
 )
 from pawpilot.planner import parse_step
 from pawpilot.screen import Screenshot
@@ -176,6 +177,68 @@ class TestQtWindow(unittest.TestCase):
         thread.join(2)
         self.assertEqual(answers, [True])
         win.worker = None
+        win.close()
+
+
+class TestDemoStyleHelpers(unittest.TestCase):
+    def test_parse_nvidia_smi(self):
+        stats = parse_nvidia_smi("62, 5222, 8188\n")
+        self.assertEqual(stats["gpu"], 62)
+        self.assertAlmostEqual(stats["vram_used_gb"], 5.1, places=1)
+        self.assertAlmostEqual(stats["vram_total_gb"], 8.0, places=1)
+        self.assertIsNone(parse_nvidia_smi(""))
+        self.assertIsNone(parse_nvidia_smi("garbage"))
+        self.assertIsNone(parse_nvidia_smi("62, 5222, 0"))
+
+    def test_cpu_percent_and_overlay_format(self):
+        self.assertEqual(cpu_percent((0, 0), (25, 100)), 25)
+        self.assertIsNone(cpu_percent(None, (1, 2)))
+        self.assertIsNone(cpu_percent((5, 5), (5, 5)))
+        labels = format_overlay({"gpu": 62.4, "vram_used_gb": 5.1,
+                                 "vram_total_gb": 8.0, "cpu": 18.0})
+        self.assertEqual(labels, {"gpu": "GPU 62%", "vram": "VRAM 5.1/8GB",
+                                  "cpu": "CPU 18%"})
+        unknown = format_overlay({"gpu": None, "vram_used_gb": None,
+                                  "vram_total_gb": None, "cpu": None})
+        self.assertEqual(unknown, {"gpu": "GPU --", "vram": "VRAM --",
+                                   "cpu": "CPU --"})
+
+    def test_typing_cycle_types_holds_deletes_next(self):
+        cycle = TypingCycle(("ab", "c"), hold=2, gap=1)
+        seen = [cycle.step() for _ in range(14)]
+        self.assertEqual(seen[:2], ["a", "ab"])       # types itself
+        self.assertIn("ab", seen[2:4])                  # holds
+        self.assertIn("", seen)                         # deletes away
+        self.assertIn("c", seen)                        # next example
+
+
+@unittest.skipUnless(QT_AVAILABLE, "PySide6 not installed")
+class TestQtDemoStyle(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_dock_overlay_paw_and_thinking_pill(self):
+        from pawpilot.gui import MainWindow
+        win = MainWindow()
+        self.assertEqual(set(win.dock_buttons),
+                         {"goal", "run", "stop", "models", "log"})
+        self.assertFalse(win.dock_buttons["stop"].isEnabled())
+        self.assertEqual(win.gpu_label.text(), "GPU --")
+        self.assertIn("Ready", win.status_pill.text())
+        win._on_stats({"gpu": 62.0, "vram_used_gb": 5.1,
+                       "vram_total_gb": 8.0, "cpu": 18.0})
+        self.assertEqual(win.gpu_label.text(), "GPU 62%")
+        self.assertEqual(win.vram_bar.value(), 63)
+        win._set_running(True)
+        self.assertIn("Thinking locally", win.status_pill.text())
+        self.assertTrue(win.paw_badge.pulsing)
+        self.assertGreater(win.paw_cursor.speed, 1.0)
+        win._tick_dots()
+        self.assertTrue(win.status_pill.text().endswith("."))
+        win._set_running(False)
+        self.assertIn("Ready", win.status_pill.text())
         win.close()
 
 

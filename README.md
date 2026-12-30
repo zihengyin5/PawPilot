@@ -51,10 +51,15 @@ python -m pawpilot "open notepad and write hello"
 
 ## GUI client
 
-Prefer clicking to typing commands? There is a PySide6 client with a goal
+Prefer clicking to typing commands? There is a PySide6 client styled after
+the demo video — deep navy-purple desktop, left dock with a pulsing mint
+paw, central window card, a floating paw cursor with a sparkle trail, a
+live GPU / VRAM / CPU overlay (real `nvidia-smi` + CPU numbers, `--` when
+unavailable), a "Thinking locally..." status pill, and a goal box whose
+placeholder types itself. Under the paint it is the same client: goal
 input, model picker (populated from your Ollama), confirmation-mode and
 dry-run options, start/stop buttons, a live log, and a confirmation dialog
-before every risky action. It drives the exact same agent loop as the CLI.
+before every risky action, driving the exact same agent loop as the CLI.
 
 ```bash
 pip install -r requirements-gui.txt

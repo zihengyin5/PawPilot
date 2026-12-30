@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — 2026-12-31
+
+- GUI redesigned after the demo video: deep navy-purple gradient
+  "desktop", left dock with a pulsing mint paw logo and shortcuts
+  (goal / run / stop / models / log), central rounded window card,
+  and a click-through mint paw cursor floating over the card with a
+  sparkle trail (faster while a run is in flight).
+- Top-right GPU / VRAM / CPU overlay with animated bars, fed by real
+  numbers (`nvidia-smi` + OS CPU counters, polled off-thread every
+  2s); unavailable sources show `--`, never invented values.
+- "Thinking locally..." status pill with animated dots while running;
+  the goal placeholder types itself through examples and the latest
+  log line types into an activity line, like the demo.
+- Confirmation dialog restyled to match (still defaults to refuse).
+  All behaviour is unchanged: same agent loop, safety gate, stop
+  semantics and minimise-on-start.
+- 61 tests (4 new: nvidia-smi/CPU/overlay formatting, typing cycle,
+  offscreen Qt dock/overlay/thinking-pill wiring).
+
 ## 0.4.0 — 2026-12-31
 
 - PySide6 GUI client (`pawpilot/gui.py`): goal input, model picker fed from
