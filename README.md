@@ -53,7 +53,7 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-🐾 PawPilot 0.3.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+🐾 PawPilot 0.3.1 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
 🐾 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
 🐾 [1] Notepad is not open yet; opening the Run dialog
 🐾 PawPilot wants to hotkey 'win+r'. Allow? [y/N] y
@@ -113,9 +113,11 @@ downscaling the screenshot for the model never skews clicks.
 Smaller models miss small UI targets more often, so PawPilot stacks four
 countermeasures (all on by default):
 
-1. **Keyboard first** — opening an app is `win+r` + program name + Enter,
-   never an icon hunt. The planner is told this deterministically when the
-   goal names a known app.
+1. **Keyboard first, forced in code** — opening a known app runs
+   `win+r` → type program name → Enter as the first three steps, injected
+   by the agent before the planner is consulted. The model cannot
+   improvise those steps (a prompt hint alone once let it click an icon
+   after `win+r` and open the Registry Editor instead of Notepad).
 2. **Grid overlay** — screenshots sent to the model carry a labelled
    0–1000 grid (major lines every 100, faint every 50), so coordinates are
    read off the image instead of guessed.
@@ -173,7 +175,7 @@ tested without a real desktop.
 
 ## Status
 
-**v0.3.0 — click accuracy.** Keyboard-first app launch, grid overlay,
+**v0.3.1 — forced app launch.** Keyboard-first app launch, grid overlay,
 zoom-crop click verification and repeat-miss blocking, on top of the v0.2.0
 MVP loop. Next: element detection for grounding,
 multi-monitor support, app-specific skills, and a small GUI.

@@ -8,6 +8,11 @@ again): proposed clicks are verified on a zoomed crop and corrected;
 repeat clicks on the same target are blocked and the planner is told to
 switch strategy (keyboard first); each action's outcome is measured by
 comparing screen fingerprints and fed back into the history.
+
+App launches are forced in code, not prompted: when the goal opens a
+known app, the first three steps are win+r -> type program -> enter
+(``planner.launch_sequence``) and the planner is not consulted until
+they have run. Confirmation/safety gates still apply to each step.
 """
 from __future__ import annotations
 
@@ -17,7 +22,7 @@ from dataclasses import dataclass, field, replace
 
 from .actions import POINT_TYPES
 from .config import Config
-from .planner import PlannerError
+from .planner import PlannerError, launch_sequence
 from .safety import EmergencyStop, check_stop_file, confirm, countdown
 from .screen import change_ratio, fingerprint
 
@@ -109,6 +114,7 @@ class Agent:
         executor = None
         prev_fingerprint = None
         pending: dict | None = None  # last executed entry awaiting its outcome
+        forced = launch_sequence(goal)  # win+r -> type -> enter, no model
         try:
             countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print)
             for step_no in range(1, cfg.max_steps + 1):
@@ -129,18 +135,23 @@ class Agent:
                 prev_fingerprint = fp
                 if executor is None:
                     executor = self.executor_factory(shot.screen_w, shot.screen_h)
-                try:
-                    step = self.planner.next_step(goal, history, shot)
-                except PlannerError as e:
-                    failures += 1
-                    self.print(f"⚠️  Could not parse model step ({failures}/"
-                               f"{MAX_CONSECUTIVE_PLAN_FAILURES}): {e}")
-                    if failures >= MAX_CONSECUTIVE_PLAN_FAILURES:
-                        return AgentResult("planner_failed", len(history), history, str(e))
-                    history.append({"action": "(unparseable model output)",
-                                    "reason": str(e)[:200]})
-                    continue
-                failures = 0
+                if forced:
+                    step = forced.pop(0)
+                    failures = 0
+                else:
+                    try:
+                        step = self.planner.next_step(goal, history, shot)
+                    except PlannerError as e:
+                        failures += 1
+                        self.print(f"⚠️  Could not parse model step ({failures}/"
+                                   f"{MAX_CONSECUTIVE_PLAN_FAILURES}): {e}")
+                        if failures >= MAX_CONSECUTIVE_PLAN_FAILURES:
+                            return AgentResult("planner_failed", len(history),
+                                               history, str(e))
+                        history.append({"action": "(unparseable model output)",
+                                        "reason": str(e)[:200]})
+                        continue
+                    failures = 0
                 if step.reason:
                     self.print(f"🐾 [{step_no}] {step.reason}")
                 if step.done:

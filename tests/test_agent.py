@@ -3,7 +3,7 @@ import unittest
 from pawpilot.agent import Agent
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
-from pawpilot.planner import PlannerError, parse_step
+from pawpilot.planner import PlannerError, launch_sequence, parse_step
 from pawpilot.screen import Screenshot
 
 
@@ -70,6 +70,41 @@ class TestAgent(unittest.TestCase):
     def test_planner_recovers_after_one_failure(self):
         agent, _ = make_agent([PlannerError("bad"), '{"done": true, "reason": "ok"}'])
         self.assertEqual(agent.run("goal").status, "done")
+
+
+    def test_launch_sequence_is_exactly_win_r_type_enter(self):
+        steps = launch_sequence("open notepad and type hello pawpilot")
+        self.assertEqual([(s.action.type, s.action.text) for s in steps],
+                         [("hotkey", "win+r"), ("type", "notepad"),
+                          ("key", "enter")])
+        self.assertEqual(launch_sequence("click the OK button"), [])
+
+    def test_forced_launch_runs_before_planner_is_consulted(self):
+        # Regression: model pressed win+r, then clicked an icon instead of
+        # typing "notepad" and opened the Registry Editor. The first three
+        # steps must now come from code; the planner only sees step 4.
+        agent, executor = make_agent([
+            '{"done": false, "reason": "type hello", '
+            '"action": {"type": "type", "text": "hello pawpilot"}}',
+            '{"done": true, "reason": "finished"}',
+        ])
+        result = agent.run("open notepad and type hello pawpilot")
+        self.assertEqual(result.status, "done")
+        self.assertEqual(
+            [(a.type, a.text) for a in executor.executed],
+            [("hotkey", "win+r"), ("type", "notepad"), ("key", "enter"),
+             ("type", "hello pawpilot")])
+        self.assertNotIn("click", [a.type for a in executor.executed])
+
+    def test_refusal_mid_forced_sequence_stops(self):
+        answers = iter([True, False])  # allow win+r, refuse typing
+        agent, executor = make_agent(
+            ['{"done": true, "reason": "unreached"}'],
+            confirm_fn=lambda a, m: next(answers))
+        result = agent.run("open notepad")
+        self.assertEqual(result.status, "stopped_by_user")
+        self.assertEqual([(a.type, a.text) for a in executor.executed],
+                         [("hotkey", "win+r")])
 
 
 if __name__ == "__main__":

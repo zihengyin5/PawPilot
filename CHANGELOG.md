@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 — 2026-12-30
+
+- Forced app-launch sequence: when the goal opens a known app, the agent
+  itself executes win+r -> type program name -> enter as the first three
+  steps, before the planner is consulted. Previously this was only a
+  prompt hint; in a real run qwen2.5vl:7b pressed win+r, then clicked an
+  icon instead of typing "notepad" and opened the Registry Editor.
+  Confirmation gates still apply to each forced step. After the launch,
+  the planner is told not to click the app icon or relaunch it.
+- Regression tests: planner is never called for the first three steps;
+  refusal mid-sequence stops before execution.
+
 ## 0.3.0 — 2026-12-30
 
 Click-accuracy release, after a real run where qwen2.5vl:7b kept clicking

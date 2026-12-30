@@ -4,6 +4,11 @@ Click accuracy strategy (learned the hard way: qwen2.5vl:7b repeatedly
 clicked the wrong spot for the Notepad icon):
 
 1. Keyboard first — opening an app is a hotkey + typing, never an icon hunt.
+   This is NOT left to the model: ``launch_sequence`` builds the three
+   steps (win+r -> type program -> enter) in code and the agent executes
+   them before the planner is ever consulted. A prompt hint alone failed
+   in the wild: after win+r the model clicked an icon instead of typing
+   and opened the Registry Editor.
 2. The screenshot carries a labelled 0-1000 grid, so coordinates are read
    off the image instead of guessed.
 3. Every proposed click is verified on a zoomed crop with a crosshair
@@ -123,6 +128,27 @@ class Step:
     target: str = ""
 
 
+def launch_sequence(goal: str) -> list[Step]:
+    """Forced first steps for goals that open a known app.
+
+    Returns exactly [hotkey win+r, type <program>, key enter], built in
+    code. The agent runs these before asking the planner anything, so a
+    small model cannot improvise (e.g. click an icon after win+r instead
+    of typing the program name). Empty list for other goals.
+    """
+    app = detect_app(goal)
+    if not app:
+        return []
+    return [
+        Step(done=False, reason=f"launching {app} (forced): open Run dialog",
+             action=Action(type="hotkey", text="win+r")),
+        Step(done=False, reason=f"launching {app} (forced): type program name",
+             action=Action(type="type", text=app)),
+        Step(done=False, reason=f"launching {app} (forced): confirm with Enter",
+             action=Action(type="key", text="enter")),
+    ]
+
+
 @dataclass
 class Verification:
     on_target: bool
@@ -209,6 +235,13 @@ def strategy_hint(goal: str, history: list[dict]) -> str:
     elif app and f"type '{app}'" in actions_text and "key 'enter'" not in actions_text:
         hints.append("The Run dialog should be open with the program name "
                      "typed. Next action: key \"enter\".")
+    elif app and "win+r" in actions_text and "key 'enter'" in actions_text:
+        hints.append(
+            f"{app} was already launched via win+r + type + enter. Do NOT "
+            "click its icon and do NOT launch it again. If its window is "
+            "visible, continue with the rest of the goal (or reply done if "
+            "opening it was the whole goal). Only if an error dialog or "
+            "the Run dialog is still visible, deal with that.")
     # Repeated / ineffective clicks -> force a strategy switch.
     clicks = [h for h in history if h.get("type") in
               ("click", "double_click", "right_click")]

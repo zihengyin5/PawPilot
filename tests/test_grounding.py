@@ -138,7 +138,7 @@ class TestAgentAntiMiss(unittest.TestCase):
         # No verify_click on this stub path: remove to skip verification.
         planner.verify_click = None
         agent, executor = make_agent(planner, verify_clicks=False)
-        result = agent.run("open notepad")
+        result = agent.run("click the notepad icon")
         self.assertEqual(result.status, "done")
         # Click 1 executes; the screen does not change, so clicks 2 and 3
         # at the same spot are blocked and the planner switches to win+r.
@@ -167,7 +167,7 @@ class TestAgentAntiMiss(unittest.TestCase):
             [CLICK_NOTEPAD, '{"done": true}'],
             verification=Verification(False, dx=25, dy=-60, reason="icon above"))
         agent, executor = make_agent(planner)
-        self.assertEqual(agent.run("open notepad").status, "done")
+        self.assertEqual(agent.run("click the notepad icon").status, "done")
         self.assertEqual((executor.executed[0].x, executor.executed[0].y),
                          (225, 338))
 
@@ -176,7 +176,7 @@ class TestAgentAntiMiss(unittest.TestCase):
             [CLICK_NOTEPAD, '{"done": true}'],
             verification=Verification(False, 0, 0, "target not in crop"))
         agent, executor = make_agent(planner)
-        self.assertEqual(agent.run("open notepad").status, "done")
+        self.assertEqual(agent.run("click the notepad icon").status, "done")
         self.assertEqual(executor.executed, [])
 
     def test_no_visible_change_recorded_and_repeat_blocked(self):
