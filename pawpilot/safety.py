@@ -34,7 +34,7 @@ def confirm(action: Action, mode: str = "risky", input_fn=input) -> bool:
     if not needs_confirmation(action, mode):
         return True
     try:
-        ans = input_fn(f"PawPilot wants to {action.describe()}. Allow? [y/N] ")
+        ans = input_fn(f"PawPilot wants to {action.confirmation_text()}. Allow? [y/N] ")
     except (EOFError, KeyboardInterrupt):
         return False
     return ans.strip().lower() in ("y", "yes")

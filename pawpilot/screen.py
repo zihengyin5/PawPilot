@@ -23,6 +23,7 @@ class Screenshot:
     image: object  # PIL.Image, possibly downscaled for the model
     screen_w: int  # real screen pixels (for coordinate conversion)
     screen_h: int
+    original: object | None = None  # native resolution, in memory only
 
     @property
     def size(self) -> tuple[int, int]:
@@ -55,31 +56,34 @@ def annotate_grid(image, step: int = 100, minor_step: int = 50):
     except ImportError:  # pragma: no cover
         return image
     try:
-        font = ImageFont.load_default(size=18)
+        font = ImageFont.load_default(size=max(10, min(16, image.width // 65)))
     except TypeError:  # older Pillow: fixed-size bitmap font
         font = ImageFont.load_default()
     img = image.convert("RGB").copy()
     w, h = img.size
-    draw = ImageDraw.Draw(img)
+    draw = ImageDraw.Draw(img, "RGBA")
 
     def px(v: int, total: int) -> int:
         return round(v / 1000 * (total - 1))
 
     for v in range(0, 1001, minor_step):
         major = v % step == 0
-        color = (255, 0, 255) if major else (140, 60, 140)
-        width = 2 if major else 1
+        color = (255, 0, 255) if major else (160, 60, 160, 78)
+        width = 1
         draw.line([(px(v, w), 0), (px(v, w), h - 1)], fill=color, width=width)
         draw.line([(0, px(v, h)), (w - 1, px(v, h))], fill=color, width=width)
     for v in range(0, 1001, step):
         label = str(v)
         # x label along the top, y label along the left; black chip behind
         # the text so it stays readable on any background.
-        tx = min(max(px(v, w) + 2, 0), max(w - 48, 0))
-        draw.rectangle([tx, 0, tx + 46, 22], fill=(0, 0, 0))
+        tw = round(draw.textlength(label, font=font)) + 6
+        tx = min(px(v, w) + 2, max(w - tw, 0))
+        draw.rectangle([tx, 0, tx + tw, 20], fill=(0, 0, 0, 155))
         draw.text((tx + 3, 2), label, fill=(255, 255, 0), font=font)
+        if v == 0:
+            continue
         ty = min(max(px(v, h) + 2, 0), max(h - 23, 0))
-        draw.rectangle([0, ty, 46, ty + 22], fill=(0, 0, 0))
+        draw.rectangle([0, ty, tw, ty + 20], fill=(0, 0, 0, 155))
         draw.text((3, ty + 2), label, fill=(0, 255, 255), font=font)
     return img
 
@@ -98,9 +102,13 @@ def crop_around(image, x: int, y: int, radius: int = 140, scale: int = 3):
     w, h = image.size
     left_n, right_n = max(0, x - radius), min(1000, x + radius)
     top_n, bottom_n = max(0, y - radius), min(1000, y + radius)
-    box_px = (round(left_n / 1000 * w), round(top_n / 1000 * h),
-              round(right_n / 1000 * w), round(bottom_n / 1000 * h))
-    crop = image.convert("RGB").crop(box_px)
+    def pixel(value, length):
+        return round(value / 1000 * (length - 1))
+
+    left, top = pixel(left_n, w), pixel(top_n, h)
+    box_px = (left, top, pixel(right_n, w) + 1, pixel(bottom_n, h) + 1)
+    crop = image.crop(box_px).convert("RGB")
+    sw, sh = crop.size
     # Upscale so small icons are actually visible to the model (cap width).
     target_w = min(crop.size[0] * scale, 1024)
     if crop.size[0] and target_w != crop.size[0]:
@@ -108,15 +116,15 @@ def crop_around(image, x: int, y: int, radius: int = 140, scale: int = 3):
         crop = crop.resize((target_w, target_h))
     cw, ch = crop.size
     # Crosshair at the proposed point, mapped into crop pixels.
-    cx = round((x - left_n) / max(right_n - left_n, 1) * (cw - 1))
-    cy = round((y - top_n) / max(bottom_n - top_n, 1) * (ch - 1))
+    # Pillow resizes pixel centers, including in asymmetric edge crops.
+    cx = round((pixel(x, w) - left + .5) * cw / sw - .5)
+    cy = round((pixel(y, h) - top + .5) * ch / sh - .5)
     draw = ImageDraw.Draw(crop)
     arm = max(12, cw // 24)
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
         draw.line([(cx + dx * 4, cy + dy * 4), (cx + dx * arm, cy + dy * arm)],
                   fill=(255, 0, 0), width=3)
     draw.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], outline=(255, 0, 0), width=3)
-    draw.rectangle([0, 0, cw - 1, ch - 1], outline=(255, 0, 255), width=3)
     return crop, (left_n, top_n, right_n, bottom_n)
 
 
@@ -151,6 +159,18 @@ def capture(max_width: int = 1600) -> Screenshot:
             f"Could not capture the screen ({e}). PawPilot needs a real desktop "
             "session (Windows/macOS/X11); it cannot run headless."
         ) from e
+    full = full.convert("RGB") if full.mode != "RGB" else full
     w, h = full.size
-    return Screenshot(image=downscale(full.convert("RGB"), max_width),
-                      screen_w=w, screen_h=h)
+    return Screenshot(image=downscale(full, max_width),
+                      screen_w=w, screen_h=h, original=full)
+
+
+def local_fingerprint(shot, x, y):
+    """Sample the target region so a tiny toggle is visible in the outcome."""
+    image = shot.original or shot.image
+    if not _is_pil_image(image):
+        return None
+    w, h = image.size
+    cx, cy = round(x / 1000 * (w - 1)), round(y / 1000 * (h - 1))
+    region = image.crop((cx - 32, cy - 32, cx + 32, cy + 32))
+    return region.convert("RGB").resize((32, 32)).tobytes()

@@ -59,7 +59,8 @@ class TestGridAndCrop(unittest.TestCase):
         crop, box = crop_around(img, 200, 398)
         self.assertEqual(box, (60, 258, 340, 538))
         self.assertGreater(crop.size[0], 448)  # upscaled
-        reds = sum(1 for p in crop.getdata() if p == (255, 0, 0))
+        reds = sum(n for n, color in crop.getcolors(crop.width * crop.height)
+                   if color == (255, 0, 0))
         self.assertGreater(reds, 20)  # crosshair drawn
         _, edge_box = crop_around(img, 0, 1000)
         self.assertEqual(edge_box, (0, 860, 140, 1000))

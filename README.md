@@ -56,7 +56,13 @@ picker (populated from your Ollama), confirmation-mode and dry-run
 options, start/stop, a live log, a compact GPU/VRAM/CPU readout (real
 `nvidia-smi` + CPU numbers, `--` when unavailable), and a confirmation
 dialog before every risky action — driving the exact same agent loop
-as the CLI. No decoration; screenshots stay on your machine.
+as the CLI. Screenshots stay on your machine.
+
+The glass theme uses Windows 11's native Acrylic/Mica support (Acrylic by
+default), with an Acrylic fallback on Windows 10. If native effects are
+unavailable, PawPilot paints the backdrop. Set `PAWPILOT_GLASS=painted`
+to force that look or `PAWPILOT_GLASS=off` for a solid background.
+The default is `auto`.
 
 **Easiest (Windows): double-click `PawPilot.bat`** — it installs
 dependencies on first run, then opens the GUI with no terminal. Inside,
@@ -103,7 +109,7 @@ A run looks like this:
 
 ```text
 $ python -m pawpilot "open notepad and write hello"
-PawPilot 0.7.3 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
+PawPilot 0.8.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
 Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
 [1] launching notepad (forced, direct)
 PawPilot wants to launch 'notepad' (direct, no Run dialog). Allow? [y/N] y
@@ -176,8 +182,12 @@ countermeasures (all on by default):
    change?). A click that visibly did nothing, or a third click on the same
    target, is blocked and the planner must switch strategy.
 
-That costs one extra model call per click; `--no-verify` trades accuracy
-for speed.
+Verification uses a native-resolution crop kept in memory. A proposed
+correction requires a second, tighter check. Invalid replies, failed checks
+and offsets outside the crop block the click. The live executor checks for
+changes around the target after approval and replans if it moved. Clicks
+therefore cost one or two extra model calls. `--no-verify` disables those
+model calls. Quick tasks still use the selected confirmation policy.
 
 ## Architecture
 
@@ -209,7 +219,7 @@ pawpilot/
   ollama_client.py  Ollama health/model check + chat (JSON mode)
   screen.py         screenshot capture (RAM only) + downscale
   config.py         defaults + PAWPILOT_MODEL / PAWPILOT_OLLAMA_URL env
-tests/              57 unit tests (Qt tests run offscreen, skipped without PySide6)
+tests/              Unit tests (Qt tests run offscreen, skipped without PySide6)
 ```
 
 ## Development

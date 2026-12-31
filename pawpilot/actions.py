@@ -7,6 +7,7 @@ screenshot sent to the model never skews clicks.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 ACTION_TYPES = {
@@ -84,6 +85,10 @@ class Action:
             return f"wait {self.seconds:g}s"
         return self.type
 
+    def confirmation_text(self) -> str:
+        # Logs are abbreviated, approval must cover the complete payload.
+        return f"type {self.text!r}" if self.type == "type" else self.describe()
+
     def to_dict(self) -> dict:
         d: dict = {"type": self.type}
         if self.x is not None:
@@ -101,8 +106,12 @@ class Action:
         return d
 
 
+def _finite_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
 def _coord(value, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if not _finite_number(value):
         raise ActionError(f"{name} must be a number 0..1000, got {value!r}")
     ivalue = int(round(value))
     if not 0 <= ivalue <= 1000:
@@ -140,12 +149,14 @@ def parse_action(raw) -> Action:
             raise ActionError(f"{atype} needs text, e.g. 'enter' or 'ctrl+c'")
         parts = [KEY_ALIASES.get(p.strip(), p.strip())
                  for p in text.replace("+", " ").split() if p.strip()]
+        if not parts:
+            raise ActionError("missing key")
         if atype == "key" and len(parts) != 1:
             raise ActionError("key takes a single key; use hotkey for combos")
         action.text = "+".join(parts)
     elif atype == "scroll":
         amount = raw.get("amount", raw.get("y", -5))
-        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        if not _finite_number(amount):
             raise ActionError("scroll amount must be a number")
         action.amount = max(-50, min(50, int(amount)))
         if action.amount == 0:
@@ -155,7 +166,7 @@ def parse_action(raw) -> Action:
             action.y = _coord(raw["y"], "y")
     elif atype == "wait":
         seconds = raw.get("seconds", 1)
-        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        if not _finite_number(seconds):
             raise ActionError("wait seconds must be a number")
-        action.seconds = max(0.1, min(MAX_WAIT_SECONDS, float(seconds)))
+        action.seconds = max(0.1, min(MAX_WAIT_SECONDS, seconds))
     return action

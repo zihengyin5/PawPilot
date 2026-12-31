@@ -1,6 +1,6 @@
-"""PySide6 GUI client — clean, professional, no decoration.
+"""PySide6 desktop client.
 
-A plain window over :class:`~pawpilot.agent.Agent`: goal input, one-click
+A window over :class:`~pawpilot.agent.Agent`: goal input, one-click
 quick tasks, model picker, confirmation options, start/stop, a live log,
 a compact GPU/VRAM/CPU readout (real numbers, ``--`` when unavailable),
 and a confirmation dialog (default: refuse) before risky actions. The
@@ -32,12 +32,13 @@ from .screen import capture
 
 try:  # Qt is optional: the CLI must keep working without it.
     from PySide6.QtCore import QObject, QThread, QTimer, Qt, Signal
-    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPixmap
     from PySide6.QtWidgets import (
-        QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel,
+        QApplication, QFrame, QHBoxLayout, QLabel,
         QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-        QPushButton, QSpinBox, QVBoxLayout, QWidget,
+        QPushButton, QSpinBox, QVBoxLayout,
     )
+    from .glass_widgets import GlassBackdrop, GlassCheckBox, GlassComboBox, line_icon, shadow
     QT_AVAILABLE = True
 except ImportError:  # pragma: no cover - exercised only without PySide6
     QT_AVAILABLE = False
@@ -236,7 +237,7 @@ class ConfirmGate:
         with self._lock:
             self._answer = False
             self._answered.clear()
-        self.ask_fn(action.describe())
+        self.ask_fn(action.confirmation_text())
         while not self._answered.wait(0.1):
             if self.stop_event.is_set():
                 return False
@@ -363,47 +364,67 @@ if QT_AVAILABLE:
 
 
     _STYLE = """
-    QMainWindow, QWidget#root {
-        background: #f4f5f7; color: #1f2430;
-        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-        font-size: 13px;
-    }
-    QFrame#card {
-        background: #ffffff; border: 1px solid #dde1e8; border-radius: 8px;
-    }
-    QLabel { color: #1f2430; background: transparent; }
-    QLabel#muted { color: #6b7280; }
-    QLabel#title { font-size: 18px; font-weight: 700; }
-    QLabel#pill {
-        background: #eef2ff; color: #334155;
-        border: 1px solid #c7d2fe; border-radius: 10px;
-        padding: 3px 10px; font-weight: 600;
-    }
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {
-        background: #ffffff; color: #1f2430;
-        border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px;
-        selection-background-color: #2563eb;
-    }
-    QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
-        border: 1px solid #2563eb;
-    }
-    QPlainTextEdit { background: #fafbfc; font-family: Consolas, monospace; }
-    QPushButton {
-        background: #ffffff; color: #1f2430;
-        border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 14px;
-    }
-    QPushButton:hover { border-color: #2563eb; color: #2563eb; }
-    QPushButton:disabled { color: #9ca3af; border-color: #e5e7eb; }
-    QPushButton#start {
-        background: #2563eb; color: #ffffff; font-weight: 700; border: none;
-    }
-    QPushButton#start:hover { background: #1d4ed8; color: #ffffff; }
-    QPushButton#start:disabled { background: #bfdbfe; color: #ffffff; }
-    QCheckBox { color: #374151; background: transparent; spacing: 6px; }
-    QProgressBar {
-        background: #e5e7eb; border: none; border-radius: 3px; height: 6px;
-    }
-    QProgressBar::chunk { background: #2563eb; border-radius: 3px; }
+    QWidget { font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+              "Noto Sans", "Noto Sans CJK SC", sans-serif; font-size: 14px; color: #14294b; }
+    QMainWindow, QWidget#root, QLabel, QCheckBox { background: transparent; }
+    QDialog, QMessageBox, QMenu, QComboBox QAbstractItemView, QToolTip {
+        background: #f6f9ff; color: #14294b; selection-background-color: #205cbb;
+        selection-color: white; }
+    QMenu::item:selected { background: #dce9ff; }
+    QFrame#card, QFrame#header {
+        background: rgba(255,255,255,113); border: 1px solid rgba(255,255,255,172);
+        border-top-color: rgba(255,255,255,245); border-radius: 26px; }
+    QFrame#header { background: rgba(255,255,255,97); }
+    QLabel#muted { color: #435476; font-size: 13px; }
+    QLabel#title { font-size: 23px; font-weight: 700; }
+    QLabel#section { font-size: 18px; font-weight: 700; }
+    QLabel#stats { color: #233e67; font-size: 13px; font-weight: 600; }
+    QLabel#pill { background: rgba(216,255,244,163); color: #006451; font-size: 13px; font-weight: 600;
+        border: 1px solid rgba(255,255,255,210); border-radius: 18px;
+        min-height: 34px; min-width: 52px; padding: 0 8px; }
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QPushButton, QFrame#steps {
+        background: rgba(255,255,255,121); border: 1px solid rgba(255,255,255,176);
+        border-top-color: white; border-radius: 18px; padding: 0 12px; min-height: 36px;
+        selection-background-color: #135dca; selection-color: white;
+        placeholder-text-color: #566888; }
+    QComboBox { padding: 0 30px 0 14px; }
+    QComboBox::drop-down { border: none; background: transparent; width: 30px; }
+    QComboBox::down-arrow { image: none; }
+    QComboBox QLineEdit, QSpinBox QLineEdit, QSpinBox {
+        background: transparent; border: none; min-height: 0; padding: 0; }
+    QLineEdit#goal { font-size: 16px; padding: 0 19px; border-radius: 25px;
+        min-height: 48px; background: rgba(255,255,255,148); }
+    QPlainTextEdit { background: rgba(255,255,255,94); min-height: 74px;
+        font-size: 14px; padding: 9px 15px; color: #273e64; }
+    QPushButton { color: #193f78; border-radius: 19px; }
+    QPushButton#quick { padding: 0 7px; }
+    QFrame#steps { padding: 0; }
+    QPushButton#step { font-size: 19px; padding: 0; border-radius: 16px;
+                        min-height: 0; border: none; background: transparent; }
+    QPushButton:hover, QPushButton#step:hover, QComboBox:hover {
+        background: rgba(255,255,255,203); color: #0053c2; }
+    QPushButton:pressed, QPushButton#step:pressed { background: #c3dcff; }
+    QPushButton:disabled { background: rgba(255,255,255,74); color: #687894; }
+    QPushButton#start, QPushButton#stop { min-height: 42px; border-radius: 22px; font-size: 15px; }
+    QPushButton#start { background: #1669e8; color: white; font-weight: 600;
+        border: 1px solid rgba(39,101,220,135); border-top-color: #76acff; }
+    QPushButton#start:hover { background: #0759cd; }
+    QPushButton#start:pressed { background: #08469b; }
+    QPushButton#start:disabled { background: rgba(216,229,248,140); color: #607491; border-color: white; }
+    QPushButton#stop:enabled { color: #b21d33; background: #fff2f3; border-color: #ffb8c0; }
+    QLineEdit#goal:focus, QComboBox:focus, QSpinBox:focus, QPushButton:focus,
+    QPushButton#step:focus, QPushButton#start:focus { border: 1px solid #246ae1; }
+    QCheckBox { spacing: 9px; }
+    QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #98aace;
+                            background: rgba(255,255,255,139); border-radius: 6px; }
+    QCheckBox::indicator:checked { background: #196bea; border-color: #196bea; }
+    QCheckBox::indicator:hover { border-color: #0571ec; }
+    QProgressBar { background: rgba(47,73,132,37); border: none; border-radius: 3px; }
+    QProgressBar::chunk { background: #2375e8; border-radius: 3px; }
+    QScrollBar:vertical { width: 7px; background: transparent; }
+    QScrollBar::handle:vertical { background: rgba(66,86,144,90); border-radius: 3px; min-height: 25px; }
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
     """
 
     def bubu_icon() -> QIcon:
@@ -412,13 +433,23 @@ if QT_AVAILABLE:
         pixmap.loadFromData(icon_png_bytes(), "PNG")
         return QIcon(pixmap)
 
+    _TASK_ICONS = (
+        "M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3",
+        "M4 2h16v20H4z M8 7h8 M8 12h1 M12 12h1 M16 12h.1 M8 17h1 M12 17h1 M16 17h.1",
+        "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
+        "M2 5h7l2 3h11v12H2z M2 11h20",
+        "M14 6l4 4 M3 21l5-1L21 7l-4-4L4 16z",
+        "M3 6h5m5 0h8M3 18h10m5 0h3 M8 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M13 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
+    )
+
     class MainWindow(QMainWindow):
         def __init__(self):
             super().__init__()
+            self.setAttribute(Qt.WA_TranslucentBackground)
             self.setWindowTitle(f"PawPilot {__version__}")
             self.setWindowIcon(bubu_icon())
-            self.resize(880, 600)
-            self.setMinimumSize(720, 500)
+            self.resize(960, 690)
+            self.setMinimumSize(760, 590)
             self.setStyleSheet(_STYLE)
             self.worker: AgentWorker | None = None
             self._loader: _ModelLoader | None = None
@@ -427,52 +458,67 @@ if QT_AVAILABLE:
             base = Config.from_env()
 
             self.goal_edit = QLineEdit()
+            self.goal_edit.setObjectName("goal")
             self.goal_edit.setPlaceholderText(
-                "输入目标，例如：打开记事本，写一句 hello（回车开始）")
-            self.goal_edit.setMinimumHeight(38)
+                "例如：打开记事本，写一句 hello")
+            self.goal_edit.setMinimumHeight(48)
             self.goal_edit.returnPressed.connect(self._start)
 
             self.quick_buttons = []
-            for label, goal in QUICK_TASKS:
+            for index, (label, goal) in enumerate(QUICK_TASKS):
                 btn = QPushButton(label)
+                btn.setObjectName("quick")
+                btn.setIcon(line_icon(_TASK_ICONS[index]))
                 btn.setToolTip(f"一键开始：{goal}")
                 btn.clicked.connect(
                     lambda _checked=False, g=goal: self._quick_start(g))
                 self.quick_buttons.append(btn)
 
-            self.model_combo = QComboBox()
+            self.model_combo = GlassComboBox()
             self.model_combo.setEditable(True)
             self.model_combo.addItem(base.model)
             self.model_combo.setCurrentText(base.model)
             self.refresh_btn = QPushButton("刷新模型")
             self.refresh_btn.clicked.connect(self._refresh_models)
 
-            self.confirm_combo = QComboBox()
+            self.confirm_combo = GlassComboBox()
             for mode, label in CONFIRM_MODE_OPTIONS:
                 self.confirm_combo.addItem(label, mode)
 
-            self.dry_run_check = QCheckBox("Dry-run（只规划，不真操作）")
-            self.minimize_check = QCheckBox("开始后最小化窗口（确认弹窗仍会弹出）")
+            self.dry_run_check = GlassCheckBox("仅预演，不执行操作")
+            self.minimize_check = GlassCheckBox("开始后最小化，仍显示确认框")
             self.minimize_check.setChecked(True)
             self.steps_spin = QSpinBox()
+            self.steps_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+            self.steps_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.steps_spin.setRange(1, 500)
             self.steps_spin.setValue(50)
 
             self.start_btn = QPushButton("开始")
+            self.start_btn.setIcon(line_icon("M6 3l14 9L6 21z", "white"))
             self.start_btn.setObjectName("start")
             self.start_btn.setMinimumHeight(40)
             self.start_btn.clicked.connect(self._start)
             self.stop_btn = QPushButton("停止")
+            self.stop_btn.setIcon(line_icon("M5 5h14v14H5z", "#bf3448"))
             self.stop_btn.setEnabled(False)
+            self.stop_btn.setObjectName("stop")
             self.stop_btn.clicked.connect(self._stop)
 
-            self.status_label = QLabel("就绪。截图只在本机处理，不上传。")
+            self.status_label = QLabel("就绪 · 截图将发送至配置的 Ollama 服务")
             self.status_label.setObjectName("muted")
             self.log_view = QPlainTextEdit()
             self.log_view.setReadOnly(True)
-            self.log_view.setPlaceholderText("日志")
-            self.status_pill = QLabel("就绪 · 本地运行")
+            self.log_view.setPlaceholderText("开始后，这里会显示规划、验证和执行结果。")
+            self.log_view.setMaximumBlockCount(1500)
+            self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+            self.status_label.setWordWrap(False)
+            self.status_label.setMinimumWidth(1)
+            self.status_label.setMaximumHeight(48)
+            self.status_pill = QLabel("就绪")
             self.status_pill.setObjectName("pill")
+            self.status_pill.setAlignment(Qt.AlignCenter)
+            self.status_pill.setFixedHeight(36)
 
             # Compact system readout (real numbers, -- when unavailable).
             self.gpu_label = QLabel("GPU --")
@@ -482,80 +528,158 @@ if QT_AVAILABLE:
             self.vram_bar = QProgressBar()
             self.cpu_bar = QProgressBar()
             for label in (self.gpu_label, self.vram_label, self.cpu_label):
-                label.setFixedWidth(92)
+                label.setObjectName("stats")
             for bar in (self.gpu_bar, self.vram_bar, self.cpu_bar):
                 bar.setRange(0, 100)
                 bar.setValue(0)
                 bar.setTextVisible(False)
-                bar.setFixedWidth(90)
+                bar.setFixedHeight(6)
+                # Reserve the same space for a two-digit VRAM reading in every group.
+                bar.setMinimumWidth(105)
 
-            title = QLabel(f"PawPilot {__version__}")
+            title = QLabel("PawPilot")
             title.setObjectName("title")
-            subtitle = QLabel("本地 AI 桌面助手")
+            subtitle = QLabel(f"本地 AI 桌面助手  ·  {__version__}")
             subtitle.setObjectName("muted")
-            header = QHBoxLayout()
-            header.addWidget(title)
-            header.addSpacing(10)
-            header.addWidget(subtitle)
+            banner = QFrame()
+            banner.setObjectName("header")
+            header = QHBoxLayout(banner)
+            header.setContentsMargins(14, 12, 14, 12)
+            header.setSpacing(8)
+            logo = QLabel()
+            avatar = QPixmap(100, 100)
+            avatar.fill(Qt.transparent)
+            with QPainter(avatar) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                clip = QPainterPath()
+                clip.addRoundedRect(0, 0, 100, 100, 28, 28)
+                painter.setClipPath(clip)
+                painter.drawPixmap(0, 0, self.windowIcon().pixmap(100, 100))
+            avatar.setDevicePixelRatio(2)
+            logo.setPixmap(avatar)
+            header.addWidget(logo)
+            branding = QVBoxLayout()
+            branding.setSpacing(0)
+            branding.addWidget(title)
+            branding.addWidget(subtitle)
+            header.addLayout(branding)
             header.addStretch(1)
-            header.addWidget(self.status_pill)
-
-            stats = QHBoxLayout()
-            stats.setSpacing(8)
+            meters = QHBoxLayout()
+            meters.setSpacing(10)
             for label, bar in ((self.gpu_label, self.gpu_bar),
                                (self.vram_label, self.vram_bar),
                                (self.cpu_label, self.cpu_bar)):
-                stats.addWidget(label)
-                stats.addWidget(bar)
-                stats.addSpacing(10)
-            stats.addStretch(1)
+                meter = QVBoxLayout()
+                meter.setSpacing(7)
+                meter.addStretch()
+                meter.addWidget(label)
+                meter.addWidget(bar)
+                meter.addStretch()
+                meters.addLayout(meter, 1)
+            header.addLayout(meters, 6)
+            header.addStretch(1)
+            header.addWidget(self.status_pill)
 
-            form = QVBoxLayout()
-            form.setContentsMargins(20, 16, 20, 16)
-            form.setSpacing(10)
-            form.addLayout(header)
-            form.addLayout(stats)
-            form.addWidget(QLabel("目标"))
+            def panel(caption, status=None):
+                card = QFrame()
+                card.setObjectName("card")
+                shadow(card)
+                layout = QVBoxLayout(card)
+                layout.setContentsMargins(19, 15, 19, 17)
+                layout.setSpacing(9)
+                label = QLabel(caption)
+                label.setObjectName("section")
+                heading = QHBoxLayout()
+                heading.addWidget(label)
+                if status is not None:
+                    heading.addStretch()
+                    heading.addWidget(status)
+                layout.addLayout(heading)
+                return card, layout
+
+            self.card, form = panel("任务目标")
+            form.addStretch(1)
             form.addWidget(self.goal_edit)
+            form.addStretch(3)
+            quick_label = QLabel("快捷任务 · 点击即开始")
+            quick_label.setObjectName("muted")
+            form.addWidget(quick_label)
             for i in range(0, len(self.quick_buttons), 3):
+                if i:
+                    form.addStretch(1)
                 row = QHBoxLayout()
                 for btn in self.quick_buttons[i:i + 3]:
                     row.addWidget(btn, 1)
                 form.addLayout(row)
+            form.addStretch(3)
             row = QHBoxLayout()
-            row.addWidget(QLabel("模型"))
-            row.addWidget(self.model_combo, 1)
-            row.addWidget(self.refresh_btn)
-            form.addLayout(row)
-            row = QHBoxLayout()
-            row.addWidget(QLabel("确认模式"))
-            row.addWidget(self.confirm_combo, 1)
-            row.addWidget(QLabel("最大步数"))
-            row.addWidget(self.steps_spin)
-            form.addLayout(row)
-            row = QHBoxLayout()
-            row.addWidget(self.dry_run_check)
-            row.addWidget(self.minimize_check)
-            row.addStretch(1)
-            form.addLayout(row)
-            row = QHBoxLayout()
-            row.addWidget(self.start_btn, 1)
+            row.addWidget(self.start_btn, 2)
             row.addWidget(self.stop_btn, 1)
             form.addLayout(row)
-            form.addWidget(self.status_label)
-            form.addWidget(self.log_view, 1)
-            card = QFrame()
-            card.setObjectName("card")
-            card.setLayout(form)
-            self.card = card
 
+            settings, options = panel("运行选项")
+            options.addStretch(1)
+            row = QHBoxLayout()
+            row.addWidget(self.model_combo, 1)
+            row.addWidget(self.refresh_btn)
+            options.addLayout(row)
+            options.addStretch(1)
+            options.addWidget(self.confirm_combo)
+            options.addStretch(1)
+            row = QHBoxLayout()
+            row.addWidget(QLabel("最大步数"))
+            row.addStretch()
+            stepper = QFrame()
+            stepper.setObjectName("steps")
+            segments = QHBoxLayout(stepper)
+            segments.setContentsMargins(2, 1, 2, 1)
+            segments.setSpacing(0)
+            row.addWidget(stepper)
+            self.step_buttons = []
+            for symbol, name, change in (("−", "减少步数", self.steps_spin.stepDown),
+                                         ("+", "增加步数", self.steps_spin.stepUp)):
+                button = QPushButton(symbol)
+                button.setAccessibleName(name)
+                button.setFixedSize(34, 34)
+                button.setObjectName("step")
+                button.setAutoRepeat(True)
+                button.clicked.connect(change)
+                self.step_buttons.append(button)
+                segments.addWidget(button)
+                if symbol == "−":
+                    segments.addWidget(self.steps_spin)
+            options.addLayout(row)
+            options.addStretch(2)
+            options.addWidget(self.dry_run_check)
+            options.addStretch(1)
+            options.addWidget(self.minimize_check)
+            options.addStretch(1)
+            self.model_combo.setAccessibleName("视觉模型")
+            self.confirm_combo.setAccessibleName("确认模式")
+            self.steps_spin.setAccessibleName("最大步数")
+
+            columns = QHBoxLayout()
+            columns.setSpacing(16)
+            columns.addWidget(self.card, 3)
+            columns.addWidget(settings, 2)
+            log_card, log = panel("运行记录", self.status_label)
+            log.setContentsMargins(19, 12, 19, 14)
+            log.addWidget(self.log_view, 1)
             root_layout = QVBoxLayout()
-            root_layout.setContentsMargins(16, 16, 16, 16)
-            root_layout.addWidget(card, 1)
-            container = QWidget()
+            root_layout.setContentsMargins(20, 16, 20, 16)
+            root_layout.setSpacing(14)
+            root_layout.addWidget(banner)
+            root_layout.addLayout(columns, 2)
+            root_layout.addWidget(log_card, 1)
+            container = GlassBackdrop()
             container.setObjectName("root")
             container.setLayout(root_layout)
             self.setCentralWidget(container)
+            self.ensurePolished()
+            # Let the log absorb extra space on tall displays.
+            for panel_widget in (self.card, settings):
+                panel_widget.setMaximumHeight(380)
+            self.setMinimumSize(container.minimumSizeHint().expandedTo(self.minimumSize()))
 
             self._stats = _StatsPoller()
             self._stats.sampled.connect(self._on_stats)
@@ -563,6 +687,10 @@ if QT_AVAILABLE:
             self._stats_timer.timeout.connect(self._stats.poll)
             self._stats_timer.start(2000)
             self._stats.poll()
+
+        def showEvent(self, event) -> None:
+            super().showEvent(event)
+            self.centralWidget().activate(int(self.winId()))
 
         def _on_stats(self, stats: dict) -> None:
             labels = format_overlay(stats)
@@ -583,7 +711,12 @@ if QT_AVAILABLE:
                 return  # nothing changed: no repaint, no flicker
             self.setUpdatesEnabled(False)
             try:
+                # Three-digit VRAM capacities need narrower text at minimum width.
+                # Use capacity rather than current usage so updates don't resize the group.
+                stats_style = "font-size: 11px;" if total and total >= 100 else ""
                 for widget, text in updates:
+                    if widget.styleSheet() != stats_style:
+                        widget.setStyleSheet(stats_style)
                     if widget.text() != text:
                         widget.setText(text)
                 for bar, value in bars:
@@ -601,11 +734,10 @@ if QT_AVAILABLE:
             self.stop_btn.setEnabled(running)
             for widget in (self.goal_edit, self.model_combo,
                            self.refresh_btn, self.confirm_combo,
-                           self.dry_run_check, self.steps_spin,
-                           *self.quick_buttons):
+                           self.dry_run_check, self.minimize_check, self.steps_spin,
+                           *self.step_buttons, *self.quick_buttons):
                 widget.setEnabled(not running)
-            self.status_pill.setText(
-                "运行中 · 本地运行" if running else "就绪 · 本地运行")
+            self.status_pill.setText("运行中" if running else "就绪")
 
         def _refresh_models(self) -> None:
             self.refresh_btn.setEnabled(False)
@@ -621,14 +753,14 @@ if QT_AVAILABLE:
             self.model_combo.addItems(models)
             if current:
                 self.model_combo.setCurrentText(current)
-            self.refresh_btn.setEnabled(True)
+            self.refresh_btn.setEnabled(not self._running)
             self.status_label.setText(
                 f"Ollama 里有 {len(models)} 个模型。" if models else
                 "Ollama 里还没有模型，先 ollama pull qwen2.5vl:7b")
             self._log(f"模型列表：{', '.join(models) or '(none)'}")
 
         def _on_models_failed(self, message: str) -> None:
-            self.refresh_btn.setEnabled(True)
+            self.refresh_btn.setEnabled(not self._running)
             self.status_label.setText("读不到 Ollama，先确认它在运行。")
             self._log(f"错误：{message}")
 
@@ -651,6 +783,13 @@ if QT_AVAILABLE:
             except ValueError as e:
                 QMessageBox.warning(self, "PawPilot", str(e))
                 return
+            if cfg.confirm_mode == "never" and not cfg.dry_run:
+                answer = QMessageBox.warning(
+                    self, "确认自动执行", "本次任务将直接点击、输入和启动应用，期间不再询问。继续吗？",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             self._log(f"目标：{goal}")
             self.status_label.setText("运行中…（停止在下一步边界生效）")
             self._set_running(True)
@@ -674,10 +813,12 @@ if QT_AVAILABLE:
             box = QMessageBox(self)
             box.setWindowTitle("PawPilot 请求确认")
             box.setIcon(QMessageBox.Icon.Question)
+            box.setTextFormat(Qt.TextFormat.PlainText)
             box.setText(f"PawPilot 想执行：\n\n{description}\n\n允许吗？")
             allow = box.addButton("允许", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("拒绝并停止", QMessageBox.ButtonRole.RejectRole)
-            box.setDefaultButton(box.buttons()[-1])  # default: refuse
+            deny = box.addButton("拒绝并停止", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(deny)
+            box.setEscapeButton(deny)
             box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             box.exec()
             if self.worker is not None:
@@ -685,10 +826,9 @@ if QT_AVAILABLE:
 
         def _on_finished(self, result: AgentResult) -> None:
             self._log(format_result(result))
-            self.status_label.setText(format_result(result))
+            self.status_label.setText(STATUS_LABELS.get(result.status, result.status))
             self._set_running(False)
-            if result.status == "done":
-                self.status_pill.setText("完成 · 本地运行")
+            self.status_pill.setText(STATUS_LABELS.get(result.status, "已结束"))
             self.worker = None
             if self.isMinimized():
                 self.showNormal()

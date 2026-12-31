@@ -25,7 +25,7 @@ from .actions import POINT_TYPES
 from .config import Config
 from .planner import PlannerError, launch_sequence
 from .safety import EmergencyStop, check_stop_file, confirm, countdown
-from .screen import change_ratio, fingerprint
+from .screen import change_ratio, fingerprint, local_fingerprint
 
 MAX_CONSECUTIVE_PLAN_FAILURES = 3
 MAX_CONSECUTIVE_BLOCKS = 3  # blocked clicks in a row before giving up "stuck"
@@ -78,12 +78,14 @@ class Agent:
             return (f"{action.target!r} was already clicked "
                     f"{len(same_target)} times without finishing the goal")
         # One identical click that visibly did nothing is enough to block.
-        for h in history:
+        for h in reversed(history):
+            if str(h.get("outcome", "")).startswith("screen changed"):
+                break
             if (h.get("type") in CLICK_TYPES
                     and "no visible change" in str(h.get("outcome", "")).lower()
                     and h.get("x") is not None
-                    and abs(h["x"] - action.x) <= 50
-                    and abs(h["y"] - action.y) <= 50):
+                    and abs(h["x"] - action.x) <= 12
+                    and abs(h["y"] - action.y) <= 12):
                 return ("a click at nearly the same spot already had "
                         "NO visible change — it missed")
         return None
@@ -95,21 +97,38 @@ class Agent:
             return action, None
         try:
             ver = self.planner.verify_click(goal, action, shot)
-        except Exception as e:  # verifier unavailable: proceed unverified
-            self.print(f"⚠️  Click verification unavailable ({e}); proceeding.")
-            return action, None
-        if ver.on_target:
-            self.print(f"🎯 Verified on target ({action.x}, {action.y})")
-            return action, None
-        if ver.dx or ver.dy:
-            fixed = replace(action,
-                            x=max(0, min(1000, action.x + ver.dx)),
-                            y=max(0, min(1000, action.y + ver.dy)))
-            self.print(f"🎯 Click corrected ({action.x}, {action.y}) -> "
-                       f"({fixed.x}, {fixed.y}): {ver.reason}")
-            return fixed, None
+            self._check_stop()
+            if ver.on_target:
+                self.print(f"🎯 Verified on target ({action.x}, {action.y})")
+                return action, None
+            if ver.dx or ver.dy:
+                fixed = replace(action, x=action.x + ver.dx, y=action.y + ver.dy)
+                if not (0 <= fixed.x <= 1000 and 0 <= fixed.y <= 1000):
+                    return action, "correction outside screen"
+                recheck = getattr(self.planner, "confirm_correction", None)
+                if recheck and not recheck(goal, fixed, shot):
+                    return fixed, "corrected point failed verification"
+                self.print(f"🎯 Click corrected ({action.x}, {action.y}) -> "
+                           f"({fixed.x}, {fixed.y}): {ver.reason}")
+                return fixed, None
+        except EmergencyStop:
+            raise
+        except Exception as e:
+            return action, f"verification unavailable ({e})"
         return action, (f"zoom verification says the crosshair is not on "
                         f"{action.target or 'the target'} ({ver.reason})")
+
+    def _target_changed(self, shot, action, before):
+        fresh = self.capture_fn(self.config.max_image_width)
+        self._check_stop()
+        after = local_fingerprint(fresh, action.x, action.y)
+        ratio = change_ratio(before, after)
+        return fresh.size != shot.size or ratio is None or ratio > .04
+
+    def _check_stop(self):
+        if self.stop_check is not None and self.stop_check():
+            raise EmergencyStop("Stopped by user (stop button)")
+        check_stop_file(self.config.stop_file)
 
     def run(self, goal: str) -> AgentResult:
         cfg = self.config
@@ -117,22 +136,27 @@ class Agent:
         failures = 0
         blocks = 0
         executor = None
-        prev_fingerprint = None
+        prev_fingerprint = local = dimensions = None
         pending: dict | None = None  # last executed entry awaiting its outcome
         forced = launch_sequence(goal)  # direct launch, no model, no Run dialog
         try:
             countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print)
             for step_no in range(1, cfg.max_steps + 1):
-                if self.stop_check is not None and self.stop_check():
-                    raise EmergencyStop("Stopped by user (stop button)")
-                check_stop_file(cfg.stop_file)
+                self._check_stop()
                 shot = self.capture_fn(cfg.max_image_width)
                 self._maybe_save(shot, step_no)
                 # Measure the previous action's effect on the screen.
                 fp = fingerprint(shot.image)
                 if pending is not None:
                     ratio = change_ratio(prev_fingerprint, fp)
-                    if ratio is None:
+                    local_change = 0
+                    if local is not None:
+                        current = local_fingerprint(shot, pending["x"], pending["y"])
+                        local_change = change_ratio(local, current) or 0
+                        local = None
+                    if local_change >= .025:
+                        pending["outcome"] = "screen changed near target"
+                    elif ratio is None:
                         pending["outcome"] = "unknown"
                     elif ratio < NO_CHANGE_THRESHOLD:
                         pending["outcome"] = "NO visible change"
@@ -140,7 +164,8 @@ class Agent:
                         pending["outcome"] = f"screen changed ({ratio:.0%})"
                     pending = None
                 prev_fingerprint = fp
-                if executor is None:
+                if dimensions != shot.size:
+                    dimensions = shot.size
                     executor = self.executor_factory(shot.screen_w, shot.screen_h)
                 if forced:
                     step = forced.pop(0)
@@ -167,10 +192,24 @@ class Agent:
                 action = step.action
                 if action.type in POINT_TYPES and step.target:
                     action.target = step.target
+                self._check_stop()
                 action, block = self._verify(goal, action, shot)
+                self._check_stop()
                 if block is None:
                     block = self._repeat_reason(action, history)
+                if block is None:
+                    if not self.confirm_fn(action, cfg.confirm_mode):
+                        self.print("⛔ Stopped by user (action not allowed)")
+                        return AgentResult("stopped_by_user", len(history), history,
+                                           action.describe())
+                    self._check_stop()
+                    if action.type in CLICK_TYPES:
+                        local = local_fingerprint(shot, action.x, action.y)
+                        if (getattr(executor, "check_live_target", False)
+                                and self._target_changed(shot, action, local)):
+                            block = "Target changed during approval. Re-plan from a fresh screenshot"
                 if block is not None:
+                    local = None
                     blocks += 1
                     self.print(f"🚫 Blocked {action.describe()}: {block}. "
                                "Switching strategy (keyboard first).")
@@ -178,8 +217,7 @@ class Agent:
                         "action": f"(blocked {action.describe()})",
                         "type": "blocked", "target": action.target,
                         "reason": f"{block}. Do NOT click this again — use a "
-                                  "keyboard shortcut (win+r to open apps, "
-                                  "alt+tab, ctrl+l) or a different UI path.",
+                                  "keyboard shortcut or a different UI path.",
                         "outcome": "not executed",
                     })
                     if blocks >= MAX_CONSECUTIVE_BLOCKS:
@@ -189,13 +227,6 @@ class Agent:
                             "stopping instead of clicking the wrong thing.")
                     continue
                 blocks = 0
-                if not self.confirm_fn(action, cfg.confirm_mode):
-                    self.print("⛔ Stopped by user (action not allowed)")
-                    return AgentResult("stopped_by_user", len(history), history,
-                                       action.describe())
-                if self.stop_check is not None and self.stop_check():
-                    raise EmergencyStop("Stopped by user (stop button)")
-                check_stop_file(cfg.stop_file)
                 executor.execute(action)
                 entry = {"action": action.describe(), "type": action.type,
                          "x": action.x, "y": action.y, "target": action.target,

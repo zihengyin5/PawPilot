@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-31
+
+- Added a glass desktop theme with native Acrylic/Mica support on Windows 11,
+  an Acrylic fallback on Windows 10 and a painted backdrop when native
+  effects are unavailable. Set `PAWPILOT_GLASS` to `auto` (default), `native`
+  (try native first), `painted` or `off` (solid background).
+- Aligned the GPU, VRAM and CPU meters and rebalanced the task cards and
+  log down to 760 × 590. The 布布 icon stays in the header and taskbar.
+
 ## 0.7.3 — 2026-12-31
 
 - Fixed GUI flicker: the GPU/VRAM/CPU poller ran `nvidia-smi` every

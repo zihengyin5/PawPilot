@@ -31,6 +31,8 @@ class DryRunExecutor:
 
 
 class PyAutoGuiExecutor:
+    check_live_target = True
+
     def __init__(self, screen_w: int, screen_h: int):
         try:
             import pyautogui
@@ -44,7 +46,8 @@ class PyAutoGuiExecutor:
         self.screen_w, self.screen_h = screen_w, screen_h
 
     def _point(self, action: Action) -> tuple[int, int]:
-        return action.to_pixels(self.screen_w, self.screen_h)
+        # HiDPI screenshots can contain more pixels than mouse coordinates.
+        return action.to_pixels(*self.gui.size())
 
     def _type_text(self, text: str) -> None:
         # pyautogui.write assumes a US keyboard layout. Plain letters/digits
