@@ -2,7 +2,7 @@ import unittest
 
 import requests
 
-from pawpilot.ollama_client import ModelNotFound, OllamaClient, OllamaNotRunning
+from pawpilot.ollama_client import ModelNotFound, OllamaClient, OllamaError, OllamaNotRunning
 
 
 class FakeResponse:
@@ -20,12 +20,14 @@ class FakeSession:
         self._get, self._post, self._exc = get, post, exc
         self.posted = None
 
-    def get(self, url, timeout=None):
+    def get(self, url, timeout=None, allow_redirects=True):
+        self.redirects = allow_redirects
         if self._exc:
             raise self._exc
         return self._get
 
-    def post(self, url, json=None, timeout=None):
+    def post(self, url, json=None, timeout=None, allow_redirects=True):
+        self.redirects = allow_redirects
         if self._exc:
             raise self._exc
         self.posted = (url, json)
@@ -37,6 +39,14 @@ MODELS = FakeResponse(payload={"models": [{"name": "qwen2.5vl:7b"},
 
 
 class TestOllamaClient(unittest.TestCase):
+    def test_local_destinations_and_no_proxy_inheritance(self):
+        for url in ("https://example.org", "http://127.0.0.1@remote.invalid",
+                    "http://192.168.1.2:11434", "http://localhost.invalid"):
+            with self.assertRaises(OllamaError):
+                OllamaClient(url)
+        for url in ("http://localhost:11434", "http://[::1]:11434", "http://127.0.0.1:11434"):
+            self.assertFalse(OllamaClient(url).session.trust_env)
+
     def test_check_ok_and_missing(self):
         client = OllamaClient(session=FakeSession(get=MODELS))
         self.assertIn("qwen2.5vl:7b", client.check("qwen2.5vl:7b"))
@@ -60,6 +70,7 @@ class TestOllamaClient(unittest.TestCase):
         client = OllamaClient(session=session)
         out = client.chat("m", [{"role": "user", "content": "hi"}], image=Img())
         self.assertEqual(out, '{"done": true}')
+        self.assertFalse(session.redirects)
         url, payload = session.posted
         self.assertTrue(url.endswith("/api/chat"))
         self.assertEqual(payload["format"], "json")

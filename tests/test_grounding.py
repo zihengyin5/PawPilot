@@ -1,13 +1,14 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from pawpilot.actions import parse_action
+from pawpilot.actions import ActionError, parse_action
 from pawpilot.agent import Agent
 from pawpilot.cli import build_parser, config_from_args
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
-from pawpilot.planner import (Planner, Verification, detect_app, parse_step,
+from pawpilot.planner import (Planner, PlannerError, Verification, detect_app, parse_step,
                               parse_verification, strategy_hint)
 from pawpilot.screen import (Screenshot, annotate_grid, change_ratio,
                              crop_around, fingerprint)
@@ -96,14 +97,14 @@ class TestPlannerGrounding(unittest.TestCase):
         self.assertEqual(step.target, "notepad icon")
         self.assertEqual(step.action.target, "notepad icon")
         self.assertIn("notepad icon", step.action.describe())
-        ver = parse_verification('{"on_target": false, "dx": 999, "dy": -40}')
-        self.assertEqual((ver.dx, ver.dy), (200, -40))  # clamped
+        with self.assertRaises(PlannerError):
+            parse_verification('{"on_target": false, "confidence": 1, "dx": 999, "dy": -40}')
 
-    def test_key_aliases_for_win_r(self):
-        self.assertEqual(parse_action(
-            {"type": "hotkey", "text": "windows+r"}).text, "win+r")
-        self.assertEqual(parse_action(
-            {"type": "hotkey", "text": "super + r"}).text, "win+r")
+    def test_run_key_aliases_rejected(self):
+        for text in ["windows+r", "super + r", "winleft+r", "winright+r", "meta+r"]:
+            with self.assertRaises(ActionError):
+                parse_action({"type": "hotkey", "text": text})
+        self.assertEqual(parse_action({"type": "hotkey", "text": "super+d"}).text, "win+d")
 
     def test_planner_sends_grid_and_hint_and_verifies_on_crop(self):
         calls = []
@@ -112,14 +113,15 @@ class TestPlannerGrounding(unittest.TestCase):
             def chat(self, model, messages, image=None):
                 calls.append((messages, image))
                 if "crosshair" in messages[-1]["content"]:
-                    return '{"on_target": false, "dx": 25, "dy": -60, "reason": "icon above"}'
+                    return '{"on_target": false, "confidence": 0.9, "dx": 25, "dy": -60, "reason": "icon above"}'
                 return CLICK_NOTEPAD
 
         planner = Planner(FakeClient(), "qwen2.5vl:7b")
         shot = pil_shot()
         step = planner.next_step("open notepad", [], shot)
         msgs, shown = calls[0]
-        self.assertIn("win+r", msgs[-1]["content"])  # keyboard-first hint
+        self.assertNotIn("win+r", str(msgs))
+        self.assertIn("Do NOT click", msgs[-1]["content"])
         self.assertNotEqual(shown.getpixel((800, 450)), (30, 30, 40))  # grid
         ver = planner.verify_click("open notepad", step.action, shot)
         self.assertEqual((ver.dx, ver.dy), (25, -60))
@@ -132,7 +134,7 @@ class TestAgentAntiMiss(unittest.TestCase):
     def test_third_click_same_target_blocked_then_keyboard(self):
         planner = ScriptedPlanner([
             CLICK_NOTEPAD, CLICK_NOTEPAD, CLICK_NOTEPAD,
-            '{"reason": "switch", "action": {"type": "hotkey", "text": "win+r"}}',
+            '{"reason": "switch", "action": {"type": "hotkey", "text": "alt+tab"}}',
             '{"done": true, "reason": "open"}',
         ])
         # No verify_click on this stub path: remove to skip verification.
@@ -141,7 +143,7 @@ class TestAgentAntiMiss(unittest.TestCase):
         result = agent.run("click the notepad icon")
         self.assertEqual(result.status, "done")
         # Click 1 executes; the screen does not change, so clicks 2 and 3
-        # at the same spot are blocked and the planner switches to win+r.
+        # at the same spot are blocked and the planner switches to alt+tab.
         self.assertEqual([a.type for a in executor.executed],
                          ["click", "hotkey"])
         blocked = [h for h in result.history if h.get("type") == "blocked"]
@@ -166,6 +168,7 @@ class TestAgentAntiMiss(unittest.TestCase):
         planner = ScriptedPlanner(
             [CLICK_NOTEPAD, '{"done": true}'],
             verification=Verification(False, dx=25, dy=-60, reason="icon above"))
+        planner.verify_click = Mock(side_effect=[planner.verification, Verification(True)])
         agent, executor = make_agent(planner)
         self.assertEqual(agent.run("click the notepad icon").status, "done")
         self.assertEqual((executor.executed[0].x, executor.executed[0].y),
@@ -202,6 +205,75 @@ class TestAgentAntiMiss(unittest.TestCase):
         self.assertFalse(cfg2.verify_clicks)
         self.assertEqual(cfg2.max_image_width, 1920)
         self.assertEqual(cfg2.max_repeat_clicks, 3)
+
+
+class TestCorrectionLoop(unittest.TestCase):
+    def test_two_corrections_recrop_and_only_confirm_final_point(self):
+        client = Mock()
+        client.chat.side_effect = [
+            CLICK_NOTEPAD,
+            '{"on_target":false,"dx":20,"dy":-10,"confidence":0.8}',
+            '{"on_target":false,"dx":3,"dy":4,"confidence":0.7}',
+            '{"on_target":true,"confidence":0.5}',
+            '{"done":true}',
+        ]
+        agent, executor = make_agent(Planner(client, "fake"))
+        agent.confirm_fn = Mock(return_value=True)
+        with patch("pawpilot.planner.crop_around", wraps=crop_around) as crop:
+            self.assertEqual(agent.run("goal").status, "done")
+        self.assertEqual([c.args[1:3] for c in crop.call_args_list],
+                         [(200, 398), (220, 388), (223, 392)])
+        self.assertEqual([(a.x, a.y) for a in executor.executed], [(223, 392)])
+        agent.confirm_fn.assert_called_once_with(executor.executed[0], "risky")
+
+    def test_vetoes_before_approval_and_replans(self):
+        for verdicts in [
+            [Verification(True, visible=False)],
+            [Verification(True, reason="target not visible")],
+            [Verification(True, confidence=.49)],
+            [Verification(False, dx=2), Verification(True, confidence=.2)],
+            [Verification(False, dx=3, visible=False)],
+            [Verification(False, dx=141)],
+            [Verification(False, dx=120), Verification(False, dx=22)],
+            [Verification(False, dx=3), Verification(False, dx=-3)],
+            [Verification(False, dx=3)] * 3,
+        ]:
+            with self.subTest(verdicts=verdicts):
+                planner = ScriptedPlanner([CLICK_NOTEPAD, '{"done":true}'])
+                planner.verify_click = Mock(side_effect=verdicts)
+                agent, executor = make_agent(planner)
+                agent.confirm_fn = Mock()
+                result = agent.run("goal")
+                self.assertEqual(result.status, "done")
+                self.assertEqual(result.history[0]["type"], "blocked")
+                self.assertEqual(planner.verify_click.call_count, len(verdicts))
+                agent.confirm_fn.assert_not_called()
+                self.assertFalse(executor.executed)
+
+    def test_missing_verifier_blocks_instead_of_skipping(self):
+        planner = ScriptedPlanner([CLICK_NOTEPAD, '{"done":true}'])
+        planner.verify_click = None
+        agent, executor = make_agent(planner)
+        agent.confirm_fn = Mock()
+        result = agent.run("goal")
+        self.assertEqual(result.history[0]["type"], "blocked")
+        agent.confirm_fn.assert_not_called()
+        self.assertFalse(executor.executed)
+
+    def test_invalid_confidence_fails_closed(self):
+        for answer in ('{"on_target":true}', '{"on_target":true,"confidence":true}',
+                       '{"on_target":true,"confidence":1.1}', '{"on_target":true,"confidence":NaN}',
+                       '{"on_target":true,"confidence":0.9,"visible":"yes"}'):
+            with self.assertRaises(PlannerError):
+                parse_verification(answer)
+
+    def test_crop_has_fine_labelled_grid(self):
+        crop, _ = crop_around(pil_shot().image, 500, 500)
+        colors = {color for count, color in crop.getcolors(crop.width * crop.height)}
+        self.assertIn((255, 255, 0), colors)
+        self.assertIn((0, 255, 255), colors)
+        self.assertIn((255, 0, 0), colors)
+        self.assertEqual(crop.getpixel((crop.width // 2, crop.height // 2)), (30, 30, 40))
 
 
 if __name__ == "__main__":

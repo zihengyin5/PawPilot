@@ -10,6 +10,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .apps import PROGRAMS
+from .i18n import t
+
 ACTION_TYPES = {
     "click", "double_click", "right_click", "move",
     "type", "key", "hotkey", "scroll", "wait",
@@ -18,21 +21,11 @@ ACTION_TYPES = {
 # in the default "risky" mode.
 RISKY_TYPES = {"click", "double_click", "right_click", "type", "key", "hotkey",
                "launch"}
-# "launch" is INTERNAL ONLY: built by planner.launch_sequence for known
-# apps, executed via subprocess/os.startfile. It is deliberately absent
-# from ACTION_TYPES, so model output can never request launching an
-# arbitrary program. Only these programs may be launched (planner's
-# APP_LAUNCH values must stay a subset; a test enforces it).
-LAUNCH_PROGRAMS = {
-    "notepad", "calc", "mspaint", "explorer", "cmd", "powershell",
-    "chrome", "msedge", "firefox", "code", "winword", "excel",
-    "powerpnt", "ms-settings:", "control", "taskmgr",
-}
+# "launch" is internal only and deliberately absent from ACTION_TYPES.
+LAUNCH_PROGRAMS = frozenset(PROGRAMS)
 POINT_TYPES = {"click", "double_click", "right_click", "move"}
 MAX_TEXT_LEN = 2000
 MAX_WAIT_SECONDS = 30.0
-# Key names models commonly emit -> pyautogui names. "win" is what makes
-# the keyboard-first app launch (win+r) work.
 KEY_ALIASES = {
     "windows": "win", "super": "win", "meta": "win", "winleft": "win",
     "cmd": "command", "command": "command",
@@ -85,7 +78,30 @@ class Action:
             return f"wait {self.seconds:g}s"
         return self.type
 
-    def confirmation_text(self) -> str:
+    def localized(self, lang, *, full=False):
+        if self.type == "launch":
+            spec = PROGRAMS[self.text]
+            query = self.extra.get("query")
+            label = spec.label(lang)
+            if query is not None:
+                label += f" — {query!r} ({spec.search_url(query)})"
+            elif spec.web:
+                label += f" ({spec.web})"
+            return t("launch", lang, app=label)
+        verb = t(self.type, lang)
+        if self.type in POINT_TYPES:
+            target = f" {self.target!r}" if self.target else ""
+            return f"{verb}{target} ({self.x}, {self.y}) [0–1000]"
+        if self.type in ("type", "key", "hotkey"):
+            shown = self.text if full or len(self.text) <= 80 else self.text[:77] + "..."
+            return f"{verb} {shown!r}"
+        if self.type == "scroll":
+            return f"{verb} {self.amount:+d}"
+        return f"{verb} {self.seconds:g}s"
+
+    def confirmation_text(self, lang=None) -> str:
+        if lang or self.type == "launch":
+            return self.localized(lang or "en", full=True)
         # Logs are abbreviated, approval must cover the complete payload.
         return f"type {self.text!r}" if self.type == "type" else self.describe()
 
@@ -153,6 +169,8 @@ def parse_action(raw) -> Action:
             raise ActionError("missing key")
         if atype == "key" and len(parts) != 1:
             raise ActionError("key takes a single key; use hotkey for combos")
+        if "r" in parts and set(parts).intersection({"win", "winright", "command"}):
+            raise ActionError("Run dialog is disabled")
         action.text = "+".join(parts)
     elif atype == "scroll":
         amount = raw.get("amount", raw.get("y", -5))

@@ -3,7 +3,7 @@ import unittest
 from pawpilot.agent import Agent
 from pawpilot.config import Config
 from pawpilot.executor import DryRunExecutor
-from pawpilot.planner import PlannerError, launch_sequence, parse_step
+from pawpilot.planner import PlannerError, Verification, launch_sequence, parse_step
 from pawpilot.screen import Screenshot
 
 
@@ -21,6 +21,9 @@ def shot(_max_width):
 class ScriptedPlanner:
     def __init__(self, replies):
         self.replies = list(replies)
+
+    def verify_click(self, goal, action, screenshot):
+        return Verification(True, confidence=1.0)
 
     def next_step(self, goal, history, screenshot):
         reply = self.replies.pop(0)

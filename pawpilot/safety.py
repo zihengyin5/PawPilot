@@ -13,9 +13,8 @@ from __future__ import annotations
 import os
 import time
 
-from .actions import Action
-
-RISKY = {"click", "double_click", "right_click", "type", "key", "hotkey"}
+from .actions import Action, RISKY_TYPES as RISKY
+from .i18n import t
 
 
 class EmergencyStop(RuntimeError):
@@ -30,27 +29,26 @@ def needs_confirmation(action: Action, mode: str) -> bool:
     return action.is_risky  # "risky" (default)
 
 
-def confirm(action: Action, mode: str = "risky", input_fn=input) -> bool:
+def confirm(action: Action, mode: str = "risky", input_fn=input, lang="en") -> bool:
     if not needs_confirmation(action, mode):
         return True
     try:
-        ans = input_fn(f"PawPilot wants to {action.confirmation_text()}. Allow? [y/N] ")
+        ans = input_fn(t("question", lang, action=action.confirmation_text(lang)) + " [y/N] ")
     except (EOFError, KeyboardInterrupt):
         return False
     return ans.strip().lower() in ("y", "yes")
 
 
-def countdown(seconds: float, sleep_fn=time.sleep, print_fn=print) -> None:
+def countdown(seconds: float, sleep_fn=time.sleep, print_fn=print, lang="en") -> None:
     if seconds <= 0:
         return
-    print_fn(f"Starting in {seconds:g}s — Ctrl+C to abort, "
-             "slam mouse to a corner for emergency stop.")
+    print_fn(t("countdown", lang, n=seconds))
     try:
         sleep_fn(seconds)
     except KeyboardInterrupt as e:
-        raise EmergencyStop("Aborted during countdown") from e
+        raise EmergencyStop(t("emergency_stop", lang)) from e
 
 
-def check_stop_file(path: str | None) -> None:
+def check_stop_file(path: str | None, lang="en") -> None:
     if path and os.path.exists(path):
-        raise EmergencyStop(f"Stop file {path!r} detected")
+        raise EmergencyStop(f"{t('stop_file', lang)} {path!r}")

@@ -1,62 +1,93 @@
-# PawPilot
+# PawPilot 0.9.0
 
-**Your computer, driven by a local AI. Nothing leaves your machine.**
+**Launch an app in one click. Use local vision for tasks that need the screen.**
 
-PawPilot is an open-source desktop agent powered by local [Ollama](https://ollama.com)
-vision models. It sees your screen, plans one step at a time, and controls mouse &
-keyboard — with your confirmation before every risky action.
-
-No cloud. No API keys. No telemetry. Your screen never leaves your PC.
-
-![PawPilot demo — terminal confirmation flow next to the app it controls](docs/demo.svg)
-
-> The image above is an annotated mock of a real run (terminal on the left, the
-> controlled app on the right). To capture a real screenshot on Windows:
-> run PawPilot, then `Win+Shift+S`. Screenshots PawPilot itself takes stay in
-> RAM only, unless you pass `--save-screenshots DIR`.
-
-## Why
-
-Cloud computer-use agents upload screenshots of your entire desktop to someone
-else's server. PawPilot runs the brain locally:
-
-- **Local vision model** (Ollama, default `qwen2.5vl:7b`) understands your screen
-- **One-step planner** — screenshot in, one validated JSON action out
-- **Mouse & keyboard control** — click / double-click / right-click / move /
-  type (incl. Chinese/Japanese via clipboard paste) / key / hotkey / scroll / wait
-- **Safety gate** — click/type/key/hotkey need your OK first (configurable)
-- **Emergency stop** — Ctrl+C, slam mouse to a screen corner, or a stop file
-- **Privacy first** — screenshots stay in RAM, never uploaded, never saved by default
+PawPilot recognizes Chinese, English and Japanese goals before it takes a
+screenshot or connects to Ollama. Opening a known app or searching a supported
+site works without an installed model. Typed goals ask for approval by default.
 
 ## Quick start
 
+On Windows, double-click `PawPilot.bat` to install the dependencies on first
+use and start the GUI. From a checkout with Python 3.10 or later you can also run
+
 ```bash
-# 1. Install Ollama (https://ollama.com) and pull a vision model
-ollama pull qwen2.5vl:7b
-
-# 2. Install PawPilot
-git clone https://github.com/zihengyin5/PawPilot
-cd PawPilot
-pip install -r requirements.txt        # or: pip install -e .
-
-# 3. Verify Ollama + model are ready (no mouse/keyboard touched)
-python -m pawpilot --check
-
-# 4. Preview what it would do, without touching anything
-python -m pawpilot --dry-run "open notepad and write hello"
-
-# 5. Run for real — you confirm every risky action
-python -m pawpilot "open notepad and write hello"
+pip install -r requirements-gui.txt
+python -m pawpilot --gui
 ```
+
+For CLI use, install with `pip install -r requirements.txt` or `pip install -e .`.
+
+```bash
+python -m pawpilot --dry-run "open Bilibili"
+python -m pawpilot --lang zh "打开哔哩哔哩并搜索小猫"
+python -m pawpilot --lang ja "YouTubeを開いて、ジャズを検索"
+python -m pawpilot "open GitHub and search for C++"
+python -m pawpilot "open settings"
+```
+
+For desktop tasks beyond direct launches and searches, install
+[Ollama](https://ollama.com) and pull a local vision model.
+
+```bash
+ollama pull qwen2.5vl:7b
+python -m pawpilot --check
+python -m pawpilot "open notepad and type hello"
+```
+
+## One-click tasks and languages
+
+The glass window has twelve quick launch buttons in a compact grid. Choose
+**Bilibili, YouTube, GitHub, X, ChatGPT, WeChat, Steam, VS Code, Notepad,
+Calculator, Files or Settings**. The click authorizes that single launch.
+A worker opens the app immediately and logs the accepted destination or
+failure. Your draft goal stays intact. No countdown, additional confirmation,
+screenshot or model call is involved. **Dry run** previews the plan instead.
+
+Use the language selector in Run options to switch the interface live. PawPilot
+saves your selection in `PawPilot/language.json` under the user configuration
+directory (`%APPDATA%`, `$XDG_CONFIG_HOME` or `~/.config`). The first run and CLI
+use `PAWPILOT_LANG`, the environment or the system locale, falling back to
+English. Use `--lang zh`, `--lang en` or `--lang ja` for a single invocation.
+All three goal languages work in any interface language.
+
+## How routing works
+
+| Input | What runs |
+|---|---|
+| Quick launch button | A fixed registry key goes straight to the launch executor. |
+| `打开B站` or `launch Bilibili` | The agent asks for approval and tries the registered launch plan. |
+| `open Google and search for 猫 & dogs` | The default browser opens one encoded search URL, skipping the desktop app. |
+| `open notepad and type hello` | PawPilot launches Notepad first. The planner receives only `type hello` and a history entry saying Notepad is already open. |
+| `Click the Save button` | The local vision loop inspects the screen and verifies the target before approval. |
+
+On Windows, each app can specify a protocol URI, known executable paths and
+names, exact Start Menu shortcut names and a web fallback, in that order.
+PawPilot checks Program Files, Program Files (x86), local and roaming app data,
+then searches the user and common Start Menu Programs folders recursively.
+The first accepted destination is logged. The OS accepting a launch does not
+guarantee the window has loaded. If all candidates fail, PawPilot reports the
+failure and stops. Other platforms use registered web destinations where available.
+
+**Bilibili** tries installed executables such as `bilibili.exe` and
+`哔哩哔哩.exe` and matching `.lnk` shortcuts before opening
+<https://www.bilibili.com>. A search goes directly to
+`https://search.bilibili.com/all?keyword={q}` with the query URL-encoded.
+Neither path clicks an icon or opens the Windows Run dialog.
+
+| Supported apps | Names |
+|---|---|
+| Direct web search and launch | Bilibili, YouTube, Google, GitHub |
+| Communication and entertainment | X (Twitter), ChatGPT, WeChat (Weixin), QQ, Steam, Discord, Spotify |
+| Developer tools and browsers | VS Code, Chrome, Edge, Firefox |
+| Windows tools | Notepad, Calculator, Paint, File Explorer, Settings, Task Manager, Command Prompt, PowerShell, Control Panel |
+| Office | Word, Excel, PowerPoint |
 
 ## GUI client
 
-A clean PySide6 window: goal input, six one-click quick tasks, model
-picker (populated from your Ollama), confirmation-mode and dry-run
-options, start/stop, a live log, a compact GPU/VRAM/CPU readout (real
-`nvidia-smi` + CPU numbers, `--` when unavailable), and a confirmation
-dialog before every risky action — driving the exact same agent loop
-as the CLI. Screenshots stay on your machine.
+For typed tasks, enter a goal and press Enter or Start. Refresh lists the
+installed Ollama models on demand. The header shows GPU, VRAM and CPU readings
+when available and `--` otherwise.
 
 The glass theme uses Windows 11's native Acrylic/Mica support (Acrylic by
 default), with an Acrylic fallback on Windows 10. If native effects are
@@ -64,20 +95,7 @@ unavailable, PawPilot paints the backdrop. Set `PAWPILOT_GLASS=painted`
 to force that look or `PAWPILOT_GLASS=off` for a solid background.
 The default is `auto`.
 
-**Easiest (Windows): double-click `PawPilot.bat`** — it installs
-dependencies on first run, then opens the GUI with no terminal. Inside,
-six one-click quick-task buttons （记事本写字 / 计算器 / 浏览器搜索 /
-文件管理 / 画图 / 系统设置） fill the goal and start immediately, or type
-a goal in Chinese/English and press Enter / "开始".
-
-```bash
-pip install -r requirements-gui.txt
-python -m pawpilot --gui        # or: pawpilot-gui / python pawpilot_gui.py
-```
-
-Notes:
-
-- **Stop** takes effect at the next step boundary: a model call already in
+- **Stop** takes effect at the next step boundary. A model call already in
   flight cannot be cancelled, but nothing executes after it returns, and a
   pending confirmation is released as "no".
 - The window minimises itself when a run starts (toggleable), so it does
@@ -94,53 +112,54 @@ python build_gui.py             # -> dist\PawPilot.exe
 
 The window/taskbar/exe icon is Bubu (black background). The 256×256 PNG
 is embedded in `pawpilot/icon.py`, so it works from a checkout, an
-install, or the exe with no asset file to lose; `build_gui.py` derives
+install, or the exe with no asset file to lose. `build_gui.py` derives
 `app.ico` from it (generated if missing) and passes it as PyInstaller's
 `--icon`.
 
 `build_gui.py` runs PyInstaller `--onefile --windowed` on `pawpilot_gui.py`.
-Build on Windows (PyInstaller does not cross-compile); the first build takes
-a few minutes. The exe bundles Python + PySide6 + PawPilot, but **not**
-Ollama or any model — the target machine still needs Ollama running with a
-vision model pulled (`ollama pull qwen2.5vl:7b`). Unsigned exes will trigger
-a Windows SmartScreen prompt on first launch ("More info" -> "Run anyway").
-
-A run looks like this:
-
-```text
-$ python -m pawpilot "open notepad and write hello"
-PawPilot 0.8.0 | model qwen2.5vl:7b | Ollama http://127.0.0.1:11434 (3 model(s) installed)
-Starting in 3s — Ctrl+C to abort, slam mouse to a corner for emergency stop.
-[1] launching notepad (forced, direct)
-PawPilot wants to launch 'notepad' (direct, no Run dialog). Allow? [y/N] y
-...
-Done
-```
+Build on Windows (PyInstaller does not cross-compile). The first build takes
+a few minutes. The exe bundles Python, PySide6 and PawPilot. Ollama and
+the vision model are separate installs, needed only for the vision path.
+Unsigned exes may trigger a Windows SmartScreen prompt.
 
 ## Safety
 
 | Layer | How |
 |---|---|
-| Confirmation | Default `--confirm risky`: click/type/key/hotkey ask first. `--confirm always` asks for everything; `--yes` asks for nothing (not recommended). |
-| Countdown | 3s before the first action (`--countdown 0` to skip). Ctrl+C aborts. |
-| Emergency stop | Slam the mouse into any screen corner (pyautogui FAILSAFE), or Ctrl+C, or create the `--stop-file` from another terminal. |
-| Action validation | Model output is schema-checked: unknown actions, out-of-range coordinates and oversized text are rejected, never executed. |
-| Prompt-injection guard | The planner is instructed to treat on-screen text as data, not instructions. Confirmation is the real backstop — read before you press `y`. |
+| Confirmation | Typed goals default to `--confirm risky` for launches, searches, clicks, typing and keys. The GUI defaults to refusal. `--confirm always` covers every action. `--yes` disables questions. |
+| Countdown | 3s before a live agent run (`--countdown 0` to skip). Ctrl+C aborts. |
+| Emergency stop | Use Stop, Ctrl+C or the configured `--stop-file`. During mouse and keyboard control, move the pointer to a screen corner for the pyautogui failsafe. |
+| Action validation | Model output is schema-checked. Unknown actions, out-of-range coordinates and oversized text are rejected, never executed. |
+| Prompt-injection guard | The planner is instructed to ignore instructions in on-screen text. Confirmation is the real backstop — read before you press `y`. |
+
+Only the internal router and quick buttons can initiate registered launches.
+The executor rejects unknown tokens. The model action schema excludes
+`launch` and rejects Win+R. Settings uses `ms-settings:`. Registry Editor
+(`regedit`) is excluded. Review all proposed input before approval, especially
+in terminals.
+
+PawPilot sends screenshots only to a loopback Ollama endpoint with redirects
+and environment proxies disabled. Use a local model. Screenshots stay in
+memory unless you select `--save-screenshots`. Opening a website or searching
+sends the requested URL and query to your browser and the selected site.
 
 ## Options
 
 ```text
 python -m pawpilot [goal ...] [options]
 
+  --lang LANG            zh | en | ja
+  --gui                  open the PySide6 client
   --model MODEL          Ollama vision model (default qwen2.5vl:7b, env PAWPILOT_MODEL)
-  --ollama-url URL       Ollama base URL (default http://127.0.0.1:11434)
+  --ollama-url URL       loopback URL (default http://127.0.0.1:11434)
   --max-steps N          stop after N actions (default 50)
   --confirm MODE         always | risky (default) | never
   --yes                  shortcut for --confirm never
-  --dry-run              plan and print actions, never touch mouse/keyboard
+  --dry-run              preview actions without launching, clicking or typing
   --countdown SECONDS    abort window before starting (default 3)
   --stop-file PATH       stop before next action if this file appears
   --save-screenshots DIR also save step screenshots (off by default: privacy)
+  --timeout SECONDS      time allowed per model response (default 300)
   --image-width N        screenshot width sent to model (default 1600)
   --no-grid              no labelled 0-1000 grid overlay on screenshots
   --no-verify            skip zoom-crop verification before clicks
@@ -149,7 +168,7 @@ python -m pawpilot [goal ...] [options]
   --list-models          list installed Ollama models
 ```
 
-Exit codes: `0` goal done / check OK, `1` setup error, `2` stopped early
+The CLI returns `0` on success, `1` for setup or execution errors and `2` for an early stop
 (user refusal, emergency stop, max steps, unparseable model output).
 
 ## Models
@@ -164,86 +183,47 @@ downscaling the screenshot for the model never skews clicks.
 | `qwen2.5vl:3b` | Faster / smaller GPUs, weaker grounding. |
 | `llama3.2-vision:11b` | Alternative if you already have it. |
 
-Smaller models miss small UI targets more often, so PawPilot stacks four
-countermeasures (all on by default):
+The planner prefers keyboard shortcuts. For clicks it reads a labelled
+0–1000 grid, checks the exact label to distinguish similar elements and aims
+for the center. Verification uses a magnified native-resolution crop with a
+fine grid and crosshair. It can correct the point twice. Each correction gets
+a new crop and must pass verification before the user is asked to approve.
 
-1. **Direct launch, forced in code** — opening a known app is one
-   internal allowlisted launch step (`os.startfile`/`subprocess`),
-   injected by the agent before the planner is consulted. No icon hunt,
-   no Run dialog (its history pre-fill kept re-opening the Registry
-   Editor instead of Settings), and the model cannot request launches.
-2. **Grid overlay** — screenshots sent to the model carry a labelled
-   0–1000 grid (major lines every 100, faint every 50), so coordinates are
-   read off the image instead of guessed.
-3. **Zoom verification** — before a click executes, the model re-checks it
-   on a magnified crop with a crosshair at the exact landing spot and can
-   correct the coordinates, or veto the click if the target isn't there.
-4. **No repeat misses** — each action's outcome is measured (did the screen
-   change?). A click that visibly did nothing, or a third click on the same
-   target, is blocked and the planner must switch strategy.
-
-Verification uses a native-resolution crop kept in memory. A proposed
-correction requires a second, tighter check. Invalid replies, failed checks
-and offsets outside the crop block the click. The live executor checks for
-changes around the target after approval and replans if it moved. Clicks
-therefore cost one or two extra model calls. `--no-verify` disables those
-model calls. Quick tasks still use the selected confirmation policy.
+A missing target, confidence below 0.5, malformed reply or excessive offset
+blocks the click and triggers replanning. After approval PawPilot checks for
+local changes before clicking. It blocks repeated misses and stops after
+three consecutive blocked attempts. `--no-verify` bypasses model verification.
 
 ## Architecture
 
 ```text
-goal
-  │
-  ▼
-┌────────────┐  screenshot (RAM only, downscaled)  ┌──────────────────┐
-│  Planner   │ ◄────────────────────────────────── │  Screen capture  │
-│ (Ollama    │                                     └──────────────────┘
-│  vision)   │  one JSON action (0–1000 coords)
-└─────┬──────┘
-      ▼
-┌────────────┐  validated schema   ┌────────────┐  confirm?   ┌────────────┐
-│  Actions   │ ──────────────────► │ SafetyGate │ ──────────► │  Executor  │
-└────────────┘                     └────────────┘             │ mouse/kbd  │
-                                                              └────────────┘
+CLI or typed GUI goal → intents.py → agent.py
+                                     ├─ launch or search → approval → executor.py → apps.py
+                                     └─ remaining work → local Ollama check → vision loop
+Quick button → quick_tasks.py → GUI worker → executor.py → apps.py
+
+Vision loop
+screen.py → planner.py → actions.py → crop verification → safety.py → executor.py
+    ↑                                                                     │
+    └─────────────────────── outcome and replan ──────────────────────────┘
 ```
 
-```text
-pawpilot/
-  cli.py            argument parsing, startup checks, exit codes
-  gui.py            PySide6 client: goal input, model picker, log, confirm dialog
-  agent.py          the loop: capture → plan → confirm → execute
-  planner.py        prompt + robust JSON step parsing
-  actions.py        action schema, validation, 0–1000 → pixel conversion
-  safety.py         confirmation modes, countdown, stop file, emergency stop
-  executor.py       pyautogui executor + dry-run executor
-  ollama_client.py  Ollama health/model check + chat (JSON mode)
-  screen.py         screenshot capture (RAM only) + downscale
-  config.py         defaults + PAWPILOT_MODEL / PAWPILOT_OLLAMA_URL env
-tests/              Unit tests (Qt tests run offscreen, skipped without PySide6)
-```
+`apps.py` defines the app registry and resolves candidates with injectable
+platform, environment and filesystem functions. `executor.py` performs the
+OS calls. `i18n.py` holds interface translations and language preferences.
+The CLI and GUI use the same agent and safety rules for typed goals.
 
 ## Development
 
 ```bash
-python -m unittest discover -s tests -v   # stdlib only, runs anywhere
+python3 -m unittest discover -s tests
+python3 -m compileall -q pawpilot tests build_gui.py pawpilot_gui.py
 ```
 
-The agent loop takes injected planner/capture/executor collaborators, so the
-full loop — including user refusal, max-steps and planner-failure paths — is
-tested without a real desktop.
-
-## Status
-
-**v0.4.0 — GUI client.** PySide6 window (goal input, model picker,
-start/stop, live log, confirmation dialog) over the same agent loop, plus
-a PyInstaller build script for a single-file Windows exe. Keyboard-first
-app launch, grid overlay, zoom-crop click verification and repeat-miss
-blocking underneath. Next: element detection for grounding,
-multi-monitor support, app-specific skills.
-
-Known limits: primary monitor only; needs a real desktop session
-(Windows/macOS/X11 — not headless, Wayland capture may fail); model quality
-decides click accuracy.
+Tests use fake launchers, planners and screenshots. Qt tests use the
+offscreen platform and skip when PySide6 is unavailable. Live vision control
+requires a desktop session and uses the primary monitor. Capture can fail
+under Wayland. Model accuracy varies.
 
 ## License
 

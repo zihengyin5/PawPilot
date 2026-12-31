@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .i18n import t
+
 
 @dataclass
 class Screenshot:
@@ -97,7 +99,7 @@ def crop_around(image, x: int, y: int, radius: int = 140, scale: int = 3):
     """
     if not _is_pil_image(image):
         raise ValueError("crop_around needs a PIL image")
-    from PIL import ImageDraw
+    from PIL import ImageDraw, ImageFont
 
     w, h = image.size
     left_n, right_n = max(0, x - radius), min(1000, x + radius)
@@ -119,6 +121,30 @@ def crop_around(image, x: int, y: int, radius: int = 140, scale: int = 3):
     # Pillow resizes pixel centers, including in asymmetric edge crops.
     cx = round((pixel(x, w) - left + .5) * cw / sw - .5)
     cy = round((pixel(y, h) - top + .5) * ch / sh - .5)
+    # Absolute normalized coordinates, even for clipped crops at screen edges.
+    # Leave a clear patch under the crosshair and avoid labels on tiny crops.
+    if cw >= 120 and ch >= 90:
+        clear = crop.crop((cx - 7, cy - 7, cx + 8, cy + 8))
+        grid = ImageDraw.Draw(crop, "RGBA")
+        try:
+            font = ImageFont.load_default(size=14)
+        except TypeError:
+            font = ImageFont.load_default()
+        for horizontal, lo, hi, length, origin, span, pixels in (
+                (False, left_n, right_n, w, left, sw, cw),
+                (True, top_n, bottom_n, h, top, sh, ch)):
+            last_label = -50
+            for v in range((lo // 20 + 1) * 20, hi, 20):
+                pos = round((pixel(v, length) - origin + .5) * pixels / span - .5)
+                line = (0, pos, cw - 1, pos) if horizontal else (pos, 0, pos, ch - 1)
+                grid.line(line, fill=(255, 0, 255, 85))
+                if pos - last_label < (17 if horizontal else 30) or pos < 16:
+                    continue
+                last_label = pos
+                tx, ty = (1, min(pos, ch - 15)) if horizontal else (min(pos, cw - 28), 1)
+                grid.rectangle((tx, ty, tx + 26, ty + 15), fill=(0, 0, 0, 170))
+                grid.text((tx + 1, ty), str(v), fill="cyan" if horizontal else "yellow", font=font)
+        crop.paste(clear, (cx - 7, cy - 7))
     draw = ImageDraw.Draw(crop)
     arm = max(12, cw // 24)
     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -146,19 +172,16 @@ def change_ratio(before: bytes | None, after: bytes | None) -> float | None:
     return changed / len(before)
 
 
-def capture(max_width: int = 1600) -> Screenshot:
+def capture(max_width: int = 1600, lang="en") -> Screenshot:
     """Grab the primary screen. Lazy PIL import keeps headless tests working."""
     try:
         from PIL import ImageGrab
     except ImportError as e:  # pragma: no cover
-        raise RuntimeError("Pillow is required: pip install -r requirements.txt") from e
+        raise RuntimeError("Pillow — pip install -r requirements.txt") from e
     try:
         full = ImageGrab.grab()
     except Exception as e:  # headless / no display / Wayland restrictions
-        raise RuntimeError(
-            f"Could not capture the screen ({e}). PawPilot needs a real desktop "
-            "session (Windows/macOS/X11); it cannot run headless."
-        ) from e
+        raise RuntimeError(f"{t('desktop', lang)} ({e})") from e
     full = full.convert("RGB") if full.mode != "RGB" else full
     w, h = full.size
     return Screenshot(image=downscale(full, max_width),

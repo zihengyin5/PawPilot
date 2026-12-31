@@ -1,29 +1,19 @@
-"""The agent loop: screenshot -> plan -> verify -> confirm -> execute -> repeat.
-
-All collaborators are injectable so the loop is fully testable headless
-with a fake planner/capture/executor (see tests/test_agent.py).
-
-Anti-miss machinery (small models click the wrong icon, then click it
-again): proposed clicks are verified on a zoomed crop and corrected;
-repeat clicks on the same target are blocked and the planner is told to
-switch strategy (keyboard first); each action's outcome is measured by
-comparing screen fingerprints and fed back into the history.
-
-App launches are forced in code, not prompted: when the goal opens a
-known app, the first step is a direct internal "launch"
-(``planner.launch_sequence``, subprocess/os.startfile — no Run dialog,
-whose history pre-fill kept re-opening the Registry Editor) and the
-planner is not consulted until it has run. Confirmation still applies.
-"""
+"""Route before touching the desktop. Vision only sees unresolved work."""
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass, field, replace
+from functools import partial
 
 from .actions import POINT_TYPES
 from .config import Config
-from .planner import PlannerError, launch_sequence
+from .executor import DryRunExecutor, LaunchExecutor, PyAutoGuiExecutor
+from .i18n import t
+from .intents import banned_launch, parse_intent
+from .ollama_client import OllamaClient
+from .planner import Planner, PlannerError
 from .safety import EmergencyStop, check_stop_file, confirm, countdown
 from .screen import change_ratio, fingerprint, local_fingerprint
 
@@ -43,14 +33,14 @@ class AgentResult:
 
 
 class Agent:
-    def __init__(self, config: Config, planner, capture_fn, executor_factory,
-                 confirm_fn=confirm, print_fn=print, sleep_fn=time.sleep,
+    def __init__(self, config: Config, planner, capture_fn, executor_factory=None,
+                 confirm_fn=None, print_fn=print, sleep_fn=time.sleep,
                  stop_check=None):
         self.config = config
         self.planner = planner
         self.capture_fn = capture_fn
         self.executor_factory = executor_factory  # (screen_w, screen_h) -> executor
-        self.confirm_fn = confirm_fn
+        self.confirm_fn = confirm_fn or partial(confirm, lang=config.lang)
         self.print = print_fn
         self.sleep = sleep_fn
         # Optional () -> bool polled before each step / execution; the GUI
@@ -64,7 +54,7 @@ class Agent:
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, f"step-{step_no:03d}.png")
         screenshot.image.save(path)
-        self.print(f"📸 saved {path} (you asked for --save-screenshots)")
+        self.print(f"{t('saved', self.config.lang)} {path}")
 
     def _repeat_reason(self, action, history: list[dict]) -> str | None:
         """Why this click is a doomed repeat, or None if it may proceed."""
@@ -91,32 +81,47 @@ class Agent:
         return None
 
     def _verify(self, goal: str, action, shot):
-        """Zoom-crop verification. Returns (action, block_reason|None)."""
-        if not (self.config.verify_clicks and action.type in CLICK_TYPES
-                and hasattr(self.planner, "verify_click")):
+        """Every corrected point needs its own positive, confident verdict."""
+        if not self.config.verify_clicks or action.type not in CLICK_TYPES:
             return action, None
-        try:
-            ver = self.planner.verify_click(goal, action, shot)
+        if not callable(getattr(self.planner, "verify_click", None)):
+            return action, "verification unavailable"
+        origin = action
+        visited = set()
+        for attempt in range(3):
             self._check_stop()
-            if ver.on_target:
-                self.print(f"🎯 Verified on target ({action.x}, {action.y})")
+            visited.add((action.x, action.y))
+            try:
+                ver = self.planner.verify_click(goal, action, shot)
+            except EmergencyStop:
+                raise
+            except Exception as e:
+                return action, f"verification unavailable ({e})"
+            self._check_stop()
+            if not ver or getattr(ver, "visible", True) is not True or re.search(
+                    r"not (?:visible|in (?:the )?crop|found)|invisible|看不到|不可见|見えない",
+                    getattr(ver, "reason", ""), re.I):
+                return action, "target not visible"
+            confidence = getattr(ver, "confidence", None)
+            if type(confidence) not in (int, float) or not .5 <= confidence <= 1:
+                return action, "low confidence"
+            if (type(ver.on_target) is not bool or type(ver.dx) is not int
+                    or type(ver.dy) is not int):
+                return action, "invalid verification"
+            if ver.on_target and not (ver.dx or ver.dy):
+                self.print(f"{t('verified', self.config.lang)} ({action.x}, {action.y})")
                 return action, None
-            if ver.dx or ver.dy:
-                fixed = replace(action, x=action.x + ver.dx, y=action.y + ver.dy)
-                if not (0 <= fixed.x <= 1000 and 0 <= fixed.y <= 1000):
-                    return action, "correction outside screen"
-                recheck = getattr(self.planner, "confirm_correction", None)
-                if recheck and not recheck(goal, fixed, shot):
-                    return fixed, "corrected point failed verification"
-                self.print(f"🎯 Click corrected ({action.x}, {action.y}) -> "
-                           f"({fixed.x}, {fixed.y}): {ver.reason}")
-                return fixed, None
-        except EmergencyStop:
-            raise
-        except Exception as e:
-            return action, f"verification unavailable ({e})"
-        return action, (f"zoom verification says the crosshair is not on "
-                        f"{action.target or 'the target'} ({ver.reason})")
+            if ver.on_target or attempt == 2 or not (ver.dx or ver.dy):
+                return action, "no verified center"
+            fixed = replace(action, x=action.x + ver.dx, y=action.y + ver.dy)
+            if ((fixed.x, fixed.y) in visited
+                    or not (0 <= fixed.x <= 1000 and 0 <= fixed.y <= 1000)
+                    or max(abs(ver.dx), abs(ver.dy), abs(fixed.x - origin.x),
+                           abs(fixed.y - origin.y)) > 140):
+                return action, "unsafe correction"
+            self.print(f"{t('corrected', self.config.lang)} ({action.x}, {action.y})"
+                       f" → ({fixed.x}, {fixed.y})")
+            action = fixed
 
     def _target_changed(self, shot, action, before):
         fresh = self.capture_fn(self.config.max_image_width)
@@ -127,8 +132,37 @@ class Agent:
 
     def _check_stop(self):
         if self.stop_check is not None and self.stop_check():
-            raise EmergencyStop("Stopped by user (stop button)")
-        check_stop_file(self.config.stop_file)
+            raise EmergencyStop(t("stop_requested", self.config.lang))
+        check_stop_file(self.config.stop_file, self.config.lang)
+
+    def _executor(self, width=0, height=0):
+        if self.config.dry_run:
+            return DryRunExecutor(width, height, self.print, self.config.lang)
+        if self.executor_factory:
+            return self.executor_factory(width, height)
+        if not width:
+            return LaunchExecutor(self.config.lang, self._check_stop)
+        return PyAutoGuiExecutor(width, height, self.config.lang)
+
+    def _launch(self, intent, history):
+        cfg = self.config
+        action = intent.action()
+        if not cfg.dry_run and not self.confirm_fn(action, cfg.confirm_mode):
+            self.print(t("stopped_by_user", cfg.lang))
+            return AgentResult("stopped_by_user", message=action.localized(cfg.lang))
+        self._check_stop()
+        target = self._executor().execute(action)
+        if not cfg.dry_run:
+            self.print(t("opened", cfg.lang, app=intent.app.label(cfg.lang), target=target))
+        reason = (f"Preview of opening {intent.app.en}" if cfg.dry_run
+                  else f"{intent.app.en} is already open")
+        history.append({"action": action.describe(), "type": "launch", "reason": reason,
+                        "outcome": "preview" if cfg.dry_run else "launched"})
+        if not intent.remainder:
+            return AgentResult("done", 1, history, target or "")
+        if not cfg.dry_run:
+            self.sleep(0.5)
+        return None
 
     def run(self, goal: str) -> AgentResult:
         cfg = self.config
@@ -138,11 +172,29 @@ class Agent:
         executor = None
         prev_fingerprint = local = dimensions = None
         pending: dict | None = None  # last executed entry awaiting its outcome
-        forced = launch_sequence(goal)  # direct launch, no model, no Run dialog
+        lang = cfg.lang
+        intent = parse_intent(goal)
+        if banned_launch(goal) or (intent and banned_launch(intent.remainder)):
+            self.print(t("forbidden", lang))
+            return AgentResult("stopped_by_user", message=t("forbidden", lang))
         try:
-            countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print)
-            for step_no in range(1, cfg.max_steps + 1):
+            if not cfg.dry_run:
+                countdown(cfg.countdown, sleep_fn=self.sleep, print_fn=self.print, lang=lang)
+            if intent:
                 self._check_stop()
+                result = self._launch(intent, history)
+                if result:
+                    return result
+                goal = intent.remainder
+            for step_no in range(len(history) + 1, cfg.max_steps + 1):
+                self._check_stop()
+                if self.planner is None:
+                    client = OllamaClient(cfg.ollama_url, timeout=cfg.timeout, lang=lang)
+                    installed = client.check(cfg.model)
+                    self.print(f"{cfg.model} | {cfg.ollama_url} | "
+                               + t("models", lang, n=len(installed)))
+                    self.planner = Planner(client, cfg.model, grid=cfg.grid)
+                    self._check_stop()
                 shot = self.capture_fn(cfg.max_image_width)
                 self._maybe_save(shot, step_no)
                 # Measure the previous action's effect on the screen.
@@ -164,30 +216,24 @@ class Agent:
                         pending["outcome"] = f"screen changed ({ratio:.0%})"
                     pending = None
                 prev_fingerprint = fp
-                if dimensions != shot.size:
-                    dimensions = shot.size
-                    executor = self.executor_factory(shot.screen_w, shot.screen_h)
-                if forced:
-                    step = forced.pop(0)
-                    failures = 0
-                else:
-                    try:
-                        step = self.planner.next_step(goal, history, shot)
-                    except PlannerError as e:
-                        failures += 1
-                        self.print(f"⚠️  Could not parse model step ({failures}/"
-                                   f"{MAX_CONSECUTIVE_PLAN_FAILURES}): {e}")
-                        if failures >= MAX_CONSECUTIVE_PLAN_FAILURES:
-                            return AgentResult("planner_failed", len(history),
-                                               history, str(e))
-                        history.append({"action": "(unparseable model output)",
-                                        "reason": str(e)[:200]})
-                        continue
-                    failures = 0
+                try:
+                    step = self.planner.next_step(goal, history, shot)
+                    if not step.done and step.action.type == "launch":
+                        raise PlannerError(t("forbidden", lang))
+                except PlannerError as e:
+                    failures += 1
+                    self.print(f"{t('planner_failed', lang)} "
+                               f"({failures}/{MAX_CONSECUTIVE_PLAN_FAILURES}) — {e}")
+                    if failures >= MAX_CONSECUTIVE_PLAN_FAILURES:
+                        return AgentResult("planner_failed", len(history), history, str(e))
+                    history.append({"action": "(unparseable model output)",
+                                    "reason": str(e)[:200]})
+                    continue
+                failures = 0
                 if step.reason:
                     self.print(f"[{step_no}] {step.reason}")
                 if step.done:
-                    self.print("Done")
+                    self.print(t("done", lang))
                     return AgentResult("done", len(history), history, step.reason)
                 action = step.action
                 if action.type in POINT_TYPES and step.target:
@@ -198,11 +244,14 @@ class Agent:
                 if block is None:
                     block = self._repeat_reason(action, history)
                 if block is None:
-                    if not self.confirm_fn(action, cfg.confirm_mode):
-                        self.print("⛔ Stopped by user (action not allowed)")
+                    if not cfg.dry_run and not self.confirm_fn(action, cfg.confirm_mode):
+                        self.print(t("stopped_by_user", lang))
                         return AgentResult("stopped_by_user", len(history), history,
-                                           action.describe())
+                                           action.localized(lang))
                     self._check_stop()
+                    if dimensions != shot.size:
+                        dimensions = shot.size
+                        executor = self._executor(shot.screen_w, shot.screen_h)
                     if action.type in CLICK_TYPES:
                         local = local_fingerprint(shot, action.x, action.y)
                         if (getattr(executor, "check_live_target", False)
@@ -211,8 +260,7 @@ class Agent:
                 if block is not None:
                     local = None
                     blocks += 1
-                    self.print(f"🚫 Blocked {action.describe()}: {block}. "
-                               "Switching strategy (keyboard first).")
+                    self.print(f"{t('blocked', lang)} {action.localized(lang)}")
                     history.append({
                         "action": f"(blocked {action.describe()})",
                         "type": "blocked", "target": action.target,
@@ -223,10 +271,10 @@ class Agent:
                     if blocks >= MAX_CONSECUTIVE_BLOCKS:
                         return AgentResult(
                             "stuck", len(history), history,
-                            "Planner kept proposing clicks that were blocked; "
-                            "stopping instead of clicking the wrong thing.")
+                            t("stuck", lang))
                     continue
                 blocks = 0
+                self._check_stop()
                 executor.execute(action)
                 entry = {"action": action.describe(), "type": action.type,
                          "x": action.x, "y": action.y, "target": action.target,
@@ -234,11 +282,11 @@ class Agent:
                 history.append(entry)
                 pending = entry
                 self.sleep(0.5)  # let the UI settle before the next screenshot
-            self.print(f"⏹️  Reached max steps ({cfg.max_steps}) without finishing")
+            self.print(f"{t('max_steps', lang)} ({cfg.max_steps})")
             return AgentResult("max_steps", len(history), history)
         except EmergencyStop as e:
             self.print(f"🛑 {e}")
             return AgentResult("emergency_stop", len(history), history, str(e))
         except KeyboardInterrupt:
-            self.print("🛑 Interrupted (Ctrl+C)")
+            self.print(f"{t('emergency_stop', lang)} (Ctrl+C)")
             return AgentResult("emergency_stop", len(history), history, "Ctrl+C")

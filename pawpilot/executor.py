@@ -1,4 +1,4 @@
-"""Mouse & keyboard execution.
+"""Allowlisted app launches, mouse and keyboard execution.
 
 pyautogui is imported lazily so the package (and its tests) import fine on
 headless machines. DryRunExecutor records actions without touching the OS —
@@ -7,38 +7,92 @@ use it to preview exactly what the agent would do.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
+import webbrowser
 
 from .actions import LAUNCH_PROGRAMS, Action
+from .apps import APPS, PROGRAMS, resolve_launch
+from .i18n import t
 from .safety import EmergencyStop
 
 
+def _open(candidate):
+    if candidate.kind == "web":
+        return webbrowser.open(candidate.target)
+    return os.startfile(candidate.target) is not False
+
+
+def launch_app(key, query=None, *, dry_run=False, lang="en", opener=None,
+               platform=None, environ=None, exists=os.path.isfile, listdir=os.listdir,
+               check_stop=None):
+    """Only registry keys cross this boundary. The opener sees resolved targets."""
+    if key not in APPS:
+        raise ValueError(t("forbidden", lang))
+    plan = resolve_launch(key, query, platform=platform or sys.platform,
+                          environ=os.environ if environ is None else environ,
+                          exists=exists, listdir=listdir)
+    attempted = []
+    for candidate in plan:
+        if check_stop:
+            check_stop()
+        attempted.append(candidate.target)
+        if dry_run:
+            continue
+        try:
+            if (opener or _open)(candidate) is not False:
+                return candidate.target
+        except (OSError, webbrowser.Error):
+            continue
+    app = APPS[key].label(lang)
+    if dry_run:
+        return t("preview", lang, detail=" → ".join(attempted) or app)
+    raise RuntimeError(t("launch_failed", lang, app=app, targets=", ".join(attempted) or "—"))
+
+
+class LaunchExecutor:
+    """A launch needs neither display dimensions nor a mouse backend."""
+    def __init__(self, lang="en", check_stop=None):
+        self.lang = lang
+        self.check_stop = check_stop
+
+    def execute(self, action, *, dry_run=False):
+        if action.type != "launch" or action.text not in LAUNCH_PROGRAMS:
+            raise ValueError(t("forbidden", self.lang))
+        return launch_app(PROGRAMS[action.text].key, action.extra.get("query"),
+                          lang=self.lang, check_stop=self.check_stop, dry_run=dry_run)
+
+
 class DryRunExecutor:
-    def __init__(self, screen_w: int = 1920, screen_h: int = 1080, print_fn=print):
+    def __init__(self, screen_w: int = 1920, screen_h: int = 1080, print_fn=print, lang="en"):
+        self.lang = lang
         self.screen_w, self.screen_h = screen_w, screen_h
         self.print_fn = print_fn
         self.executed: list[Action] = []
 
-    def execute(self, action: Action) -> None:
+    def execute(self, action: Action) -> str | None:
         self.executed.append(action)
-        detail = action.describe()
+        if action.type == "launch":
+            plan = LaunchExecutor(self.lang).execute(action, dry_run=True)
+            self.print_fn(plan)
+            return plan
+        detail = action.localized(self.lang)
         if action.x is not None and action.y is not None:
             px, py = action.to_pixels(self.screen_w, self.screen_h)
-            detail += f" -> pixel ({px}, {py})"
-        self.print_fn(f"🧪 [dry-run] would {detail}")
+            detail += f" → ({px}, {py}) px"
+        self.print_fn(t("preview", self.lang, detail=detail))
 
 
 class PyAutoGuiExecutor:
     check_live_target = True
 
-    def __init__(self, screen_w: int, screen_h: int):
+    def __init__(self, screen_w: int, screen_h: int, lang="en"):
+        self.lang = lang
         try:
             import pyautogui
         except ImportError as e:  # pragma: no cover
             raise RuntimeError(
-                "pyautogui is required: pip install -r requirements.txt"
+                "pyautogui — pip install -r requirements.txt"
             ) from e
         pyautogui.FAILSAFE = True  # slam mouse to a corner to abort
         pyautogui.PAUSE = 0.1
@@ -50,12 +104,7 @@ class PyAutoGuiExecutor:
         return action.to_pixels(*self.gui.size())
 
     def _type_text(self, text: str) -> None:
-        # pyautogui.write assumes a US keyboard layout. Plain letters/digits
-        # are layout-safe, but punctuation is not: on a Japanese/Chinese
-        # layout the ":" in "ms-settings:" (Shift+; on US) can come out as a
-        # different character, so the Run dialog never sees the Settings URI.
-        # Anything beyond [A-Za-z0-9 ._-] — and all non-ASCII text, which
-        # pyautogui cannot type at all — goes through the clipboard instead.
+        # Paste punctuation and non-ASCII text to avoid keyboard layout errors.
         if text.isascii() and all(c.isalnum() or c in " ._-" for c in text):
             self.gui.write(text, interval=0.02)
             return
@@ -64,77 +113,53 @@ class PyAutoGuiExecutor:
             import pyperclip
         except ImportError as e:
             raise RuntimeError(
-                "Typing this text needs pyperclip: pip install pyperclip"
+                "pyperclip — pip install pyperclip"
             ) from e
         pyperclip.copy(text)
         self.gui.hotkey("ctrl", "v")
 
-    def _launch(self, program: str) -> None:
-        """Launch a known app directly — never via the Run dialog.
-
-        Why: the win+r sequence kept opening the Registry Editor instead
-        of Settings. The Run box pre-fills its history (last command,
-        e.g. "regedit" from an earlier mishap); between the GUI confirm
-        dialogs the paste of "ms-settings:" could miss the Run box
-        (focus stolen by the modal), and the following Enter then
-        re-ran the stale history entry. Direct launch has no history,
-        no focus, no keyboard layout: os.startfile (ShellExecute)
-        resolves URIs (ms-settings:) and App Paths names (chrome,
-        code, winword); subprocess is the fallback.
-        """
-        if program not in LAUNCH_PROGRAMS:
-            raise ValueError(f"launch not allowed: {program!r}")
-        if sys.platform == "win32" and hasattr(os, "startfile"):
-            try:
-                os.startfile(program)  # noqa: S606 - allowlisted above
-                return
-            except OSError:
-                pass  # fall through to subprocess
-        subprocess.Popen([program])  # noqa: S603 - allowlisted above
-
-    def execute(self, action: Action) -> None:
+    def execute(self, action: Action) -> str | None:
         if action.type == "launch":
-            self._launch(action.text)
-            return
+            return LaunchExecutor().execute(action)
         gui = self.gui
         try:
-            t = action.type
-            if t in ("click", "double_click", "right_click", "move"):
+            kind = action.type
+            if kind in ("click", "double_click", "right_click", "move"):
                 x, y = self._point(action)
                 gui.moveTo(x, y, duration=0.25)
-                if t == "click":
+                if kind == "click":
                     gui.click(x, y)
-                elif t == "double_click":
+                elif kind == "double_click":
                     gui.doubleClick(x, y)
-                elif t == "right_click":
+                elif kind == "right_click":
                     gui.rightClick(x, y)
-            elif t == "type":
+            elif kind == "type":
                 self._type_text(action.text)
-            elif t == "key":
+            elif kind == "key":
                 gui.press(action.text)
-            elif t == "hotkey":
+            elif kind == "hotkey":
                 gui.hotkey(*action.text.split("+"))
-            elif t == "scroll":
+            elif kind == "scroll":
                 if action.x is not None and action.y is not None:
                     x, y = self._point(action)
                     gui.moveTo(x, y, duration=0.2)
                 gui.scroll(action.amount)
-            elif t == "wait":
+            elif kind == "wait":
                 time.sleep(action.seconds)
             else:  # pragma: no cover - parse_action already rejects these
-                raise ValueError(f"unknown action {t}")
+                raise ValueError(f"unknown action {kind}")
         except gui.FailSafeException as e:
-            raise EmergencyStop(
-                "Emergency stop: mouse slammed to a screen corner"
-            ) from e
+            raise EmergencyStop(t("corner", self.lang)) from e
 
 
-def make_executor(dry_run: bool, screen_w: int, screen_h: int):
+def make_executor(dry_run: bool, screen_w: int, screen_h: int, print_fn=print, lang="en"):
     if dry_run:
-        return DryRunExecutor(screen_w, screen_h)
-    return PyAutoGuiExecutor(screen_w, screen_h)
+        return DryRunExecutor(screen_w, screen_h, print_fn, lang)
+    return PyAutoGuiExecutor(screen_w, screen_h, lang)
 
 
-def execute(action: Action, screen_w: int = 1920, screen_h: int = 1080) -> None:
+def execute(action: Action, screen_w: int = 1920, screen_h: int = 1080) -> str | None:
     """Backwards-compatible one-shot helper."""
+    if action.type == "launch":
+        return LaunchExecutor().execute(action)
     PyAutoGuiExecutor(screen_w, screen_h).execute(action)

@@ -135,7 +135,7 @@ class TestQtWindow(unittest.TestCase):
 
     def test_window_has_all_controls(self):
         from pawpilot.gui import MainWindow
-        win = MainWindow()
+        win = MainWindow(lang="zh")
         self.assertTrue(win.goal_edit.placeholderText())
         self.assertEqual(win.model_combo.currentText(), "qwen2.5vl:7b")
         self.assertTrue(win.model_combo.isEditable())
@@ -148,7 +148,7 @@ class TestQtWindow(unittest.TestCase):
     def test_empty_goal_warns_instead_of_starting(self):
         from unittest.mock import patch
         from pawpilot.gui import MainWindow
-        win = MainWindow()
+        win = MainWindow(lang="zh")
         with patch("pawpilot.gui.QMessageBox.warning") as warn:
             win._start()
         warn.assert_called_once()
@@ -159,7 +159,7 @@ class TestQtWindow(unittest.TestCase):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
         from pawpilot.gui import AgentWorker, MainWindow
-        win = MainWindow()
+        win = MainWindow(lang="zh")
         win.worker = AgentWorker("goal", Config(countdown=0), parent=win)
         answers = []
         thread = threading.Thread(target=lambda: answers.append(
@@ -213,7 +213,7 @@ class TestQtCleanStyle(unittest.TestCase):
 
     def test_no_logo_decoration_and_stats_and_status(self):
         from pawpilot.gui import MainWindow
-        win = MainWindow()
+        win = MainWindow(lang="zh")
         # No logo / paw / dock decoration.
         self.assertFalse(hasattr(win, "paw_badge"))
         self.assertFalse(hasattr(win, "paw_cursor"))
@@ -233,12 +233,14 @@ class TestQtCleanStyle(unittest.TestCase):
 
 
 class TestQuickTasks(unittest.TestCase):
-    def test_quick_tasks_are_chinese_and_unique(self):
-        self.assertGreaterEqual(len(QUICK_TASKS), 4)
+    def test_quick_tasks_use_localized_names_and_unique_keys(self):
+        from pawpilot.quick_tasks import quick_tasks
+        self.assertEqual(len(QUICK_TASKS), 12)
+        self.assertEqual(quick_tasks("zh")[0], ("哔哩哔哩", "bilibili"))
         goals = [goal for _label, goal in QUICK_TASKS]
         self.assertEqual(len(goals), len(set(goals)))
         for label, goal in QUICK_TASKS:
-            self.assertTrue(any("\u4e00" <= ch <= "\u9fff" for ch in label))
+            self.assertTrue(label)
             self.assertTrue(goal.startswith("打开"))
             self.assertTrue(all(ord(ch) < 0x1F300 for ch in label))
         # Chinese examples lead.
@@ -260,21 +262,108 @@ class TestQtQuickStart(unittest.TestCase):
         from PySide6.QtWidgets import QApplication
         cls.app = QApplication.instance() or QApplication([])
 
-    def test_quick_button_fills_goal_and_starts(self):
+    def wait_worker(self, win):
+        self.assertTrue(win.worker.wait(3000))
+        self.app.processEvents()
+        self.assertIsNone(win.worker)
+
+    def test_quick_button_runs_off_thread_without_goal_or_consent_prompt(self):
         from unittest.mock import patch
         from pawpilot.gui import MainWindow
-        win = MainWindow()
+        win = MainWindow(lang="zh")
+        self.addCleanup(win.close)
         self.assertEqual(len(win.quick_buttons), len(QUICK_TASKS))
         self.assertEqual(win.start_btn.text(), "开始")
-        with patch.object(win, "_start") as start:
+        win.goal_edit.setText("unrelated draft")
+        observed = []
+
+        def launch(key, **options):
+            observed.append((key, threading.get_ident(), options["dry_run"]))
+            return "Bilibili.exe"
+
+        with patch("pawpilot.gui.launch_app", side_effect=launch), \
+                patch("pawpilot.gui.Agent") as agent, patch.object(win, "_ask") as ask, \
+                patch("pawpilot.gui.capture") as shot, patch("pawpilot.gui.OllamaClient") as model:
             win.quick_buttons[0].click()
-        self.assertEqual(win.goal_edit.text(), QUICK_TASKS[0][1])
-        start.assert_called_once()
+            self.assertFalse(any(b.isEnabled() for b in win.quick_buttons))
+            self.wait_worker(win)
+            for unused in (agent, ask, shot, model):
+                unused.assert_not_called()
+        self.assertIn("Bilibili.exe", win.log_view.toPlainText())
+        self.assertEqual(win.goal_edit.text(), "unrelated draft")
+        self.assertEqual(len(observed), 1)
+        key, ident, dry_run = observed[0]
+        self.assertEqual(key, "bilibili")
+        self.assertNotEqual(ident, threading.get_ident())
+        self.assertFalse(dry_run)
         win._set_running(True)
         self.assertFalse(any(b.isEnabled() for b in win.quick_buttons))
         win._set_running(False)
         self.assertTrue(all(b.isEnabled() for b in win.quick_buttons))
         win.close()
+
+
+    def test_quick_failure_and_dry_run_are_logged(self):
+        from unittest.mock import patch
+        from pawpilot.gui import MainWindow
+        win = MainWindow(lang="en")
+        self.addCleanup(win.close)
+        with patch("pawpilot.gui.launch_app", side_effect=RuntimeError("missing shortcut")):
+            win.quick_buttons[0].click()
+            self.wait_worker(win)
+        self.assertIn("missing shortcut", win.log_view.toPlainText())
+        win.dry_run_check.setChecked(True)
+        with patch("pawpilot.executor._open") as opener:
+            win.quick_buttons[1].click()
+            self.wait_worker(win)
+            opener.assert_not_called()
+        self.assertIn("[dry-run] https://www.youtube.com", win.log_view.toPlainText())
+
+    def test_typed_search_is_deterministic(self):
+        from unittest.mock import patch
+        from pawpilot.gui import MainWindow
+        win = MainWindow(lang="en", dry_run=True)
+        self.addCleanup(win.close)
+        win.minimize_check.setChecked(False)
+        win.goal_edit.setText("打开B站搜索猫")
+        with patch("pawpilot.agent.OllamaClient") as client, patch("pawpilot.gui.capture") as shot:
+            win._start()
+            self.wait_worker(win)
+            client.assert_not_called()
+            shot.assert_not_called()
+        self.assertIn("search.bilibili.com", win.log_view.toPlainText())
+
+    def test_live_language_and_grid_at_minimum_size(self):
+        from unittest.mock import patch
+        from pawpilot.gui import MainWindow
+        from pawpilot.i18n import t
+        from pawpilot.quick_tasks import quick_tasks
+        win = MainWindow(lang="en")
+        self.addCleanup(win.close)
+        win.resize(760, 590)
+        win.show()
+        win.confirm_combo.setCurrentIndex(1)
+        win.goal_edit.setText("untouched")
+        for lang in ("zh", "ja", "en"):
+            with patch("pawpilot.gui.save_language") as save:
+                win.language_combo.setCurrentIndex(win.language_combo.findData(lang))
+                self.app.processEvents()
+                save.assert_called_once_with(lang)
+            self.assertEqual(win.confirm_combo.currentData(), "always")
+            self.assertEqual(win.goal_edit.text(), "untouched")
+            self.assertEqual(win.start_btn.text(), t("start", lang))
+            self.assertEqual(win.status_pill.text(), t("ready", lang))
+            self.assertEqual((win.width(), win.height()), (760, 590))
+            self.assertEqual([b.text() for b in win.quick_buttons],
+                             [name for name, key in quick_tasks(lang)])
+            controls = [win.goal_edit, win.quick_label, *win.quick_buttons, win.start_btn, win.stop_btn]
+            for i, button in enumerate(controls):
+                self.assertTrue(win.card.rect().contains(button.geometry()))
+                if button in win.quick_buttons:
+                    self.assertGreaterEqual(button.width(), button.sizeHint().width())
+                    self.assertGreaterEqual(button.height(), button.sizeHint().height())
+                for other in controls[:i]:
+                    self.assertFalse(button.geometry().intersects(other.geometry()))
 
 
 class TestBuildScript(unittest.TestCase):

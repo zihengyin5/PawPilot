@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 — 2026-12-31
+
+- Rebuilt goal handling around deterministic launch and search intents in
+  Chinese, English and Japanese. Only unresolved work reaches local vision.
+- Added an allowlisted registry for 27 apps. Bilibili tries installed apps
+  and Start Menu shortcuts before its website. Direct search URLs support
+  Bilibili, YouTube, Google and GitHub.
+- Added twelve one-click launches in the glass GUI, live language switching,
+  saved preferences and CLI `--lang`. Quick launches use a background worker.
+  Typed goals retain default confirmation. Dry runs preview launch plans.
+- Added a fine grid to zoom crops and up to two verified click corrections.
+  Missing targets, invalid responses and confidence below 0.5 trigger replanning.
+- Restricted Ollama connections to loopback and disabled redirects and
+  environment proxies. The model cannot request launches or Win+R.
+
 ## 0.8.0 — 2026-12-31
 
 - Added a glass desktop theme with native Acrylic/Mica support on Windows 11,
@@ -173,3 +188,6 @@ Runnable MVP.
 
 Initial skeleton: planner prompt, safety gate stub, Ollama client,
 pyautogui executor.
+
+## Next
+- Multi-language support (user request 2026-12-31)

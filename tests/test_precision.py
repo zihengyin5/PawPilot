@@ -12,7 +12,7 @@ from pawpilot.screen import Screenshot, crop_around
 from tests.test_grounding import CLICK_NOTEPAD, ScriptedPlanner, make_agent, pil_shot
 
 DONE = '{"done":true}'
-OFFSET = '{"on_target":false,"dx":12,"dy":-7}'
+OFFSET = '{"confidence":0.9,"on_target":false,"dx":12,"dy":-7}'
 
 
 class PrecisionTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class PrecisionTests(unittest.TestCase):
         shot = pil_shot()
         shot.original = Image.new("RGB", shot.size, "green")
         client = Mock()
-        client.chat.return_value = '{"on_target":true}'
+        client.chat.return_value = '{"confidence":0.9,"on_target":true}'
         Planner(client, "model").verify_click("goal", Action("click", 0, 1000), shot)
         self.assertEqual(client.chat.call_args.kwargs["image"].getpixel((30, 30)),
                          (0, 128, 0))
@@ -74,13 +74,13 @@ class PrecisionTests(unittest.TestCase):
         return executor.executed
 
     def test_corrected_click_needs_positive_second_pass(self):
-        clicks = self.run_click(OFFSET, '{"on_target":true}')
+        clicks = self.run_click(OFFSET, '{"confidence":0.9,"on_target":true}')
         self.assertEqual([(a.x, a.y) for a in clicks], [(212, 391)])
-        self.assertFalse(self.run_click(OFFSET, OFFSET))
+        self.assertFalse(self.run_click(OFFSET, OFFSET, OFFSET))
 
     def test_invalid_verdict_or_unavailable_blocks_click(self):
-        for answer in ['{}', 'bad', TimeoutError(), '{"on_target":true,"dx":2}',
-                       '{"on_target":false,"dx":141}', '{"on_target":"true"}']:
+        for answer in ['{}', 'bad', TimeoutError(), '{"confidence":0.9,"on_target":true,"dx":2}',
+                       '{"confidence":0.9,"on_target":false,"dx":141}', '{"confidence":0.9,"on_target":"true"}']:
             with self.subTest(answer=answer):
                 self.assertFalse(self.run_click(answer))
 
@@ -118,7 +118,7 @@ class PrecisionTests(unittest.TestCase):
 
     def test_nonfinite_inputs(self):
         with self.assertRaises(PlannerError):
-            parse_verification('{"on_target":false,"dx":1e900}')
+            parse_verification('{"confidence":0.9,"on_target":false,"dx":1e900}')
         for raw in [dict(type="click", x=float("nan"), y=20),
                     dict(type="scroll", amount=float("inf")),
                     dict(type="wait", seconds=float("nan"))]:
@@ -134,7 +134,7 @@ class PrecisionTests(unittest.TestCase):
     def test_dialog_rejects_by_default_and_esc(self):
         from pawpilot.gui import QApplication, MainWindow, QMessageBox, Qt
         app = QApplication.instance() or QApplication([])
-        window = MainWindow()
+        window = MainWindow(lang="zh")
 
         def inspect(box):
             self.assertEqual(box.defaultButton().text(), "拒绝并停止")
@@ -150,7 +150,7 @@ class PrecisionTests(unittest.TestCase):
     def test_compact_layout_and_automatic_execution_warning(self):
         from pawpilot.gui import QApplication, MainWindow, QMessageBox
         app = QApplication.instance() or QApplication([])
-        window = MainWindow()
+        window = MainWindow(lang="zh")
         window.show()
         window.resize(window.minimumSize())
         app.processEvents()
@@ -162,7 +162,13 @@ class PrecisionTests(unittest.TestCase):
         self.assertEqual(window.steps_spin.value(), 50)
         window.confirm_combo.setCurrentIndex(window.confirm_combo.findData("never"))
         window.goal_edit.setText("打开设置")
-        with patch.object(QMessageBox, "warning", return_value=QMessageBox.StandardButton.No) as warn:
+        def inspect(box):
+            self.assertEqual(box.icon(), QMessageBox.Icon.Warning)
+            self.assertEqual(box.defaultButton().text(), "取消")
+            self.assertEqual(box.escapeButton(), box.defaultButton())
+            self.assertIn("直接点击", box.text())
+
+        with patch.object(QMessageBox, "exec", inspect), patch.object(window, "_ask", wraps=window._ask) as warn:
             window._start()
         warn.assert_called_once()
         self.assertIsNone(window.worker)

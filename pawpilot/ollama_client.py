@@ -1,17 +1,15 @@
-"""Talk to a local Ollama model. Nothing leaves the machine.
-
-Only 127.0.0.1 by default; if you point PAWPILOT_OLLAMA_URL elsewhere you are
-choosing to send screenshots there — PawPilot prints the URL at startup.
-"""
+"""Talk to Ollama over loopback, without environment proxies or redirects."""
 from __future__ import annotations
 
 import base64
 import copy
 import io
+from urllib.parse import urlsplit
 
 import requests
 
 from .config import DEFAULT_OLLAMA_URL
+from .i18n import t
 
 OLLAMA = DEFAULT_OLLAMA_URL  # kept for backwards compatibility
 
@@ -30,24 +28,30 @@ class ModelNotFound(OllamaError):
 
 class OllamaClient:
     def __init__(self, base_url: str = DEFAULT_OLLAMA_URL, timeout: float = 300.0,
-                 session=None):
-        self.base_url = base_url.rstrip("/")
+                 session=None, lang="en"):
+        url = urlsplit(base_url)
+        if (url.scheme not in ("http", "https")
+                or url.hostname not in ("localhost", "127.0.0.1", "::1")
+                or url.username is not None or url.query or url.fragment):
+            raise OllamaError(t("local_only", lang))
+        host = "[::1]" if url.hostname == "::1" else "127.0.0.1"
+        port = f":{url.port}" if url.port else ""
+        self.base_url = f"{url.scheme}://{host}{port}{url.path.rstrip('/')}"
+        self.lang = lang
         self.timeout = timeout
-        self.session = session or requests.Session()
+        self.session = session if session is not None else requests.Session()
+        if session is None:
+            self.session.trust_env = False
 
     def _get(self, path: str, timeout: float = 10.0):
         try:
-            r = self.session.get(f"{self.base_url}{path}", timeout=timeout)
+            r = self.session.get(f"{self.base_url}{path}", timeout=timeout, allow_redirects=False)
         except requests.ConnectionError as e:
-            raise OllamaNotRunning(
-                f"Cannot reach Ollama at {self.base_url}. "
-                "Is it running? Start it with `ollama serve` "
-                "(or open the Ollama app), then retry."
-            ) from e
+            raise OllamaNotRunning(t("ollama_down", self.lang, url=self.base_url)) from e
         except requests.RequestException as e:
-            raise OllamaError(f"Ollama request failed: {e}") from e
+            raise OllamaError(f"{t('ollama_error', self.lang)} — {e}") from e
         if r.status_code != 200:
-            raise OllamaError(f"Ollama {path} returned HTTP {r.status_code}: {r.text[:200]}")
+            raise OllamaError(f"{t('ollama_error', self.lang)} {path} HTTP {r.status_code} — {r.text[:200]}")
         return r.json()
 
     def list_models(self) -> list[str]:
@@ -62,9 +66,8 @@ class OllamaClient:
         if ":" not in model and model in {m.split(":")[0] for m in models}:
             return models
         raise ModelNotFound(
-            f"Model {model!r} is not installed in Ollama. "
-            f"Pull it first:  ollama pull {model}\n"
-            f"Installed models: {', '.join(models) or '(none)'}"
+            t("model_missing", self.lang, model=model) + "\n"
+            + t("models", self.lang, n=len(models)) + "  " + ", ".join(models)
         )
 
     def chat(self, model: str, messages: list, image=None) -> str:
@@ -83,29 +86,24 @@ class OllamaClient:
                     "format": "json",
                     "options": {"temperature": 0.1},
                 },
-                timeout=self.timeout,
+                timeout=self.timeout, allow_redirects=False,
             )
         except requests.ConnectionError as e:
-            raise OllamaNotRunning(
-                f"Cannot reach Ollama at {self.base_url}. Is it still running?"
-            ) from e
+            raise OllamaNotRunning(t("ollama_down", self.lang, url=self.base_url)) from e
         except requests.Timeout as e:
-            raise OllamaError(
-                f"Ollama did not answer within {self.timeout:g}s. "
-                "The model may be too big for this machine; try a smaller one."
-            ) from e
+            raise OllamaError(t("model_timeout", self.lang, n=self.timeout)) from e
         except requests.RequestException as e:
-            raise OllamaError(f"Ollama request failed: {e}") from e
+            raise OllamaError(f"{t('ollama_error', self.lang)} — {e}") from e
         if r.status_code == 404:
             raise ModelNotFound(
-                f"Model {model!r} not found. Pull it first:  ollama pull {model}"
+                t("model_missing", self.lang, model=model)
             )
         if r.status_code != 200:
-            raise OllamaError(f"Ollama returned HTTP {r.status_code}: {r.text[:300]}")
+            raise OllamaError(f"{t('ollama_error', self.lang)} HTTP {r.status_code} — {r.text[:300]}")
         try:
             return r.json()["message"]["content"]
         except (ValueError, KeyError, TypeError) as e:
-            raise OllamaError(f"Unexpected Ollama response: {r.text[:300]}") from e
+            raise OllamaError(f"{t('bad_response', self.lang)} — {r.text[:300]}") from e
 
 
 def chat(model: str, messages: list, image=None, base_url: str = DEFAULT_OLLAMA_URL) -> str:
