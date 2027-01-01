@@ -76,6 +76,47 @@ class IntentTests(unittest.TestCase):
                 self.assertIn("%2B%2B", url)
                 self.assertIn(q, intent.action().confirmation_text())
 
+    def test_compound_product_names_are_not_the_registered_app(self):
+        # QQ音乐/微信读书 are different products; opening QQ/WeChat for them
+        # is the wrong app, so they must fall through to vision.
+        for goal in ("打开QQ音乐", "打开微信读书", "打开哔哩哔哩漫画",
+                     "打开微信支付", "QQ音乐を起動", "open YouTube Music"):
+            self.assertIsNone(parse_intent(goal), goal)
+        self.assertEqual(parse_intent("打开QQ").app.key, "qq")
+        self.assertEqual(parse_intent("打开微信").app.key, "wechat")
+
+    def test_polite_and_qualified_open_forms(self):
+        for goal, key in [("我想打开B站", "bilibili"), ("能不能打开B站", "bilibili"),
+                          ("可以打开微信吗", "wechat"), ("打开B站吧", "bilibili"),
+                          ("请你打开记事本", "notepad"), ("打开Windows设置", "settings"),
+                          ("打开Windows记事本", "notepad")]:
+            with self.subTest(goal=goal):
+                intent = parse_intent(goal)
+                self.assertEqual(intent.app.key, key)
+                self.assertFalse(intent.remainder)
+        self.assertIsNone(parse_intent("打开windows"))
+        self.assertIsNone(parse_intent("do not open settings"))
+
+    def test_search_first_phrasings(self):
+        for goal, key, query in [
+                ("在B站搜索原神", "bilibili", "原神"), ("在B站上搜原神", "bilibili", "原神"),
+                ("去油管搜索猫", "youtube", "猫"), ("用谷歌搜索天气", "google", "天气"),
+                ("谷歌搜索天气", "google", "天气"), ("B站搜索原神", "bilibili", "原神"),
+                ("在github上搜索pawpilot", "github", "pawpilot"),
+                ("YouTubeで猫を検索して", "youtube", "猫"),
+                ("search YouTube for cats", "youtube", "cats"),
+                ("search on GitHub for pawpilot", "github", "pawpilot")]:
+            with self.subTest(goal=goal):
+                intent = parse_intent(goal)
+                self.assertEqual((intent.app.key, intent.query), (key, query))
+                self.assertFalse(intent.remainder)
+        # In-app search and query-less search stay with vision.
+        for goal in ("在微信里搜索张三", "在记事本里搜索hello", "在B站搜索",
+                     "用谷歌搜索", "do not search bilibili for x"):
+            self.assertIsNone(parse_intent(goal), goal)
+        intent = parse_intent('在B站搜索"原神"然后点第一个')
+        self.assertEqual((intent.query, intent.remainder), ("原神", "点第一个"))
+
     def test_cli_launch_and_search_do_not_initialize_vision(self):
         with patch("pawpilot.cli.OllamaClient") as checks, \
                 patch("pawpilot.agent.OllamaClient") as client, \

@@ -1,4 +1,4 @@
-# PawPilot 0.9.0
+# PawPilot 0.9.1
 
 **Launch an app in one click. Use local vision for tasks that need the screen.**
 

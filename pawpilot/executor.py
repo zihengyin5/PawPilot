@@ -34,6 +34,10 @@ def launch_app(key, query=None, *, dry_run=False, lang="en", opener=None,
                           exists=exists, listdir=listdir)
     attempted = []
     for candidate in plan:
+        # Overlapping install roots can resolve to the same target twice;
+        # retrying an identical failure only delays the working fallback.
+        if candidate.target in attempted:
+            continue
         if check_stop:
             check_stop()
         attempted.append(candidate.target)

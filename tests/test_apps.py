@@ -106,6 +106,31 @@ class RegistryTests(unittest.TestCase):
                 parse_action({"type": "launch", "text": "notepad"})
             opener.assert_not_called()
 
+    def test_system_programs_use_systemroot_not_bare_names(self):
+        # ShellExecute searches the current directory for a bare name, so a
+        # stray notepad.exe beside PawPilot must never win over the real one.
+        env = dict(ENV, SystemRoot=r"C:\Windows")
+        args = dict(platform="win32", environ=env, exists=lambda _: False,
+                    listdir=lambda _: [])
+        self.assertEqual(list(resolve_launch("notepad", **args)),
+                         [Candidate("exe", r"C:\Windows\System32\notepad.exe")])
+        self.assertEqual(list(resolve_launch("explorer", **args)),
+                         [Candidate("exe", r"C:\Windows\explorer.exe")])
+        self.assertEqual(list(resolve_launch("powershell", **args)),
+                         [Candidate("exe", r"C:\Windows\System32\WindowsPowerShell"
+                                     r"\v1.0\powershell.exe")])
+
+    def test_duplicate_candidates_are_tried_once(self):
+        env = dict(ENV, LOCALAPPDATA=ENV["ProgramFiles"])
+        path = ntpath.join(ENV["ProgramFiles"], r"bilibili\bilibili.exe")
+        opener = Mock(side_effect=[OSError(), True])
+        target = launch_app("bilibili", opener=opener, platform="win32",
+                            environ=env, exists=path.__eq__,
+                            listdir=lambda _: [])
+        self.assertEqual(target, "bilibili.exe")
+        self.assertEqual([call.args[0].target for call in opener.call_args_list],
+                         [path, "bilibili.exe"])
+
     def test_stop_before_fallback(self):
         opener = Mock(return_value=False)
         with self.assertRaises(EmergencyStop):

@@ -121,6 +121,21 @@ APPS = {spec.key: spec for spec in _SPECS}
 PROGRAMS = {spec.token: spec for spec in _SPECS}
 
 
+# Windows inbox programs, relative to %SystemRoot%. A bare name handed to
+# ShellExecute is searched in the current directory first, so a stray
+# notepad.exe beside PawPilot would run instead of the real one.
+_SYSTEM_EXES = {
+    "notepad.exe": r"System32\notepad.exe",
+    "calc.exe": r"System32\calc.exe",
+    "mspaint.exe": r"System32\mspaint.exe",
+    "taskmgr.exe": r"System32\taskmgr.exe",
+    "cmd.exe": r"System32\cmd.exe",
+    "control.exe": r"System32\control.exe",
+    "powershell.exe": r"System32\WindowsPowerShell\v1.0\powershell.exe",
+    "explorer.exe": "explorer.exe",
+}
+
+
 @dataclass(frozen=True)
 class Candidate:
     kind: str
@@ -166,8 +181,13 @@ def resolve_launch(key, query=None, *, platform, environ, exists, listdir):
                 path = ntpath.normpath(ntpath.join(root, rel))
                 if exists(path):
                     yield Candidate("exe", path)
+        system_root = env.get("SYSTEMROOT") or env.get("WINDIR")
         for exe in spec.exes:
-            yield Candidate("exe", exe)
+            relative = _SYSTEM_EXES.get(exe.casefold())
+            if system_root and relative:
+                yield Candidate("exe", ntpath.join(system_root, relative))
+            else:
+                yield Candidate("exe", exe)
         if spec.shortcuts:
             names = {name.casefold() for name in spec.shortcuts}
             for root in (env.get("APPDATA"), env.get("PROGRAMDATA", r"C:\ProgramData")):

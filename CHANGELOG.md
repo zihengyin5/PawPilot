@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.1 — 2027-01-01
+
+- Fixed wrong-app launches: compound product names such as QQ音乐, 微信读书
+  and 哔哩哔哩漫画 no longer open QQ, WeChat or Bilibili; they fall through
+  to vision, which can click the real icon.
+- More natural phrasings route deterministically: 在B站搜索X, 用谷歌搜X,
+  YouTubeで猫を検索して, search YouTube for cats, 我想/能不能打开X,
+  打开Windows设置. In-app searches (在微信里搜索…) still go to vision.
+- Windows inbox programs (Notepad, Calculator, Explorer, PowerShell, …)
+  launch by absolute %SystemRoot% path instead of a bare name that
+  ShellExecute would search for in the current directory first.
+  Duplicate launch candidates from overlapping install roots are tried once.
+
 ## 0.9.0 — 2026-12-31
 
 - Rebuilt goal handling around deterministic launch and search intents in
